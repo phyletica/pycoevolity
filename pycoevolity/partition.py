@@ -99,7 +99,7 @@ class Subset(object):
         try:
             self._value = float(float_value)
         except ValueError:
-            _LOG.error("Invalid subset value: {0!r}".format(float_rate))
+            _LOG.error("Invalid subset value: {0!r}".format(float_value))
             raise
 
     value = property(_get_value, _set_value)
