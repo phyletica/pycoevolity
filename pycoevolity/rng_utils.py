@@ -28,7 +28,7 @@ def get_safe_seed(rng = None):
 def get_safe_seeds(rng, n):
     return (get_safe_seed(rng) for _ in range(n))
 
-def get_numpy_rng(self, seed = None):
+def get_numpy_rng(seed = None):
     if seed is None:
         return np.random.default_rng()
     return np.random.default_rng(seed)
