@@ -1,6 +1,18 @@
 Version 0.6 (in development)
 ============================
 
+Changes
+-------
+
+-   Adding pyco-compare-partitions command-line tool to compare set
+    partitions of the same elements.
+    -   For each pair of partitions (or each partition versus a reference
+        partition), reports the partition distance, variation of information
+        (VI), normalized VI, and adjusted Rand index.
+    -   Partitions can be given inline as comma-separated subset labels
+        (e.g., `0,0,1,1`) or as columns of a (tab-delimited by default)
+        table with `--table`.
+
 Bug fixes
 ---------
 

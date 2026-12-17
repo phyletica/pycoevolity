@@ -2,6 +2,7 @@
 
 import sys
 import os
+import itertools
 import collections
 import logging
 
@@ -10,8 +11,18 @@ import numpy as np
 import sklearn.metrics
 
 from pycoevolity import errors 
+from pycoevolity import fileio
 
 _LOG = logging.getLogger(__name__)
+
+# Names of the statistics reported by `compare_partitions`, in the order in
+# which they are always reported.
+PARTITION_STATISTICS = (
+    "partition_distance",
+    "vi_distance",
+    "normalized_vi_distance",
+    "adjusted_rand_index",
+)
 
 
 def standardize_partition(elements):
@@ -188,6 +199,23 @@ class SetPartition(object):
     subsets = property(_get_subsets)
 
     def distance(self, other):
+        """
+        Returns the partition distance between this and another SetPartition.
+
+        The partition distance is the minimum number of elements that must be
+        moved between subsets to make the two partitions identical (also
+        called the transfer distance). It is computed by solving the
+        assignment problem (maximum-overlap matching of subsets) with the
+        Hungarian (Munkres) algorithm.
+
+        Gusfield, D. (2002). Partition-distance: A problem and class of perfect
+        graphs arising in clustering. Information Processing Letters
+        82(3):159-164. doi:10.1016/S0020-0190(01)00263-0
+
+        Konovalov, D. A., Litow, B. & Bajema, N. (2005). Partition-distance via
+        the assignment problem. Bioinformatics 21(10):2463-2468.
+        doi:10.1093/bioinformatics/bti373
+        """
         assert self.number_of_elements == other.number_of_elements
         mat = []
         dim = max(self.number_of_subsets, other.number_of_subsets)
@@ -216,6 +244,12 @@ class SetPartition(object):
 
     def vi_distance(self, other):
         return variation_of_info_distance(
+            self.as_indices(),
+            other.as_indices(),
+        )
+
+    def nvi_distance(self, other):
+        return normalized_variation_of_info_distance(
             self.as_indices(),
             other.as_indices(),
         )
@@ -343,6 +377,25 @@ def variation_of_info_distance(partition_indices_1, partition_indices_2):
     vi_distance = entropy_1 + entropy_2 - (2 * mutual_info)
     return max(0.0, vi_distance)
 
+def normalized_variation_of_info_distance(partition_indices_1,
+        partition_indices_2):
+    """
+    Calculates the Variation of Information distance between two clusterings
+    normalized by ln(n), where n is the number of elements.
+
+    Because VI <= ln(n), the normalized distance ranges from 0 to 1. When
+    there is only one element, ln(n) = 0, and 0.0 is returned.
+
+    Meilă, M. (2007). Comparing clusterings—an information based distance.
+    Journal of Multivariate Analysis 98(5):873–895.
+    doi:10.1016/j.jmva.2006.11.013
+    """
+    n = len(partition_indices_1)
+    if n < 2:
+        return 0.0
+    vi = variation_of_info_distance(partition_indices_1, partition_indices_2)
+    return vi / np.log(n)
+
 def adjusted_rand_index(partition_indices_1, partition_indices_2):
     """
     Calculated the adjusted Rand index distance between two clusterings.
@@ -354,3 +407,187 @@ def adjusted_rand_index(partition_indices_1, partition_indices_2):
         partition_indices_1,
         partition_indices_2,
     )
+
+def parse_partition_string(partition_string):
+    """
+    Parses a comma-separated string of subset labels into a tuple of labels.
+
+    Whitespace surrounding each label is stripped. Labels are kept as
+    strings and are compared exactly (e.g., "01" and "1" are different
+    labels, as are "a" and "A").
+
+    >>> parse_partition_string("0, 0,1 ,2")
+    ('0', '0', '1', '2')
+    >>> parse_partition_string("pop A,pop B,pop A")
+    ('pop A', 'pop B', 'pop A')
+    """
+    if not partition_string.strip():
+        raise errors.InvalidSetPartitionError(
+            "empty partition string {0!r} (no labels found)".format(
+                partition_string))
+    labels = tuple(label.strip() for label in partition_string.split(","))
+    for i, label in enumerate(labels):
+        if not label:
+            raise errors.InvalidSetPartitionError(
+                "empty label (label {0}) in {1!r}".format(
+                    i + 1, partition_string))
+    return labels
+
+def parse_partition_table(path, sep = "\t"):
+    """
+    Parses a table of set partitions.
+
+    The first non-comment, non-blank line is a header. The first column
+    contains element names (its header is ignored), and each remaining column
+    contains the subset labels of a partition named by the column header.
+    Lines that are blank or whose first non-whitespace character is '#' are
+    ignored anywhere in the file. Fields are separated by `sep` and
+    surrounding whitespace is stripped from every field. The file can be
+    gzipped.
+
+    Returns a tuple of element names and a dict (in column order) that maps
+    each partition name to a tuple of subset labels (in row order).
+
+    Raises errors.PartitionTableError if the table is malformed or is not
+    UTF-8 text, or if `sep` is empty.
+    """
+    if not sep:
+        raise errors.PartitionTableError(
+            "the field separator (sep) cannot be empty")
+    header = None
+    element_labels = []
+    seen_elements = set()
+    columns = []
+    try:
+        with fileio.ReadFile(path) as stream:
+            lines = stream.readlines()
+    except UnicodeDecodeError as e:
+        raise errors.PartitionTableError(
+            "the partition table {0!r} is not UTF-8 text ({1})".format(
+                path, e))
+    for line_number, line in enumerate(lines, start = 1):
+        stripped = line.strip()
+        if (not stripped) or stripped.startswith("#"):
+            continue
+        fields = [f.strip() for f in line.rstrip("\r\n").split(sep)]
+        if header is None:
+            header = fields
+            if len(header) < 2:
+                raise errors.PartitionTableError(
+                    "the header on line {0} of {1!r} has no partition "
+                    "columns (only 1 field found using separator "
+                    "{2!r})".format(line_number, path, sep))
+            names = header[1:]
+            for i, name in enumerate(names):
+                if not name:
+                    raise errors.PartitionTableError(
+                        "empty partition name in column {0} of the "
+                        "header on line {1} of {2!r}".format(
+                            i + 2, line_number, path))
+            seen = set()
+            for name in names:
+                if name in seen:
+                    raise errors.PartitionTableError(
+                        "duplicate partition name {0!r} in the header on "
+                        "line {1} of {2!r}".format(
+                            name, line_number, path))
+                seen.add(name)
+            columns = [[] for name in names]
+            continue
+        if len(fields) != len(header):
+            raise errors.PartitionTableError(
+                "line {0} of {1!r} has {2} fields, but the header has {3} "
+                "columns".format(
+                    line_number, path, len(fields), len(header)))
+        for i, field in enumerate(fields):
+            if not field:
+                raise errors.PartitionTableError(
+                    "empty field in column {0} on line {1} of "
+                    "{2!r}".format(i + 1, line_number, path))
+        element = fields[0]
+        if element in seen_elements:
+            raise errors.PartitionTableError(
+                "duplicate element name {0!r} on line {1} of "
+                "{2!r}".format(element, line_number, path))
+        element_labels.append(element)
+        seen_elements.add(element)
+        for column, label in zip(columns, fields[1:]):
+            column.append(label)
+    if header is None:
+        raise errors.PartitionTableError(
+            "the partition table {0!r} is empty (no header found)".format(
+                path))
+    if not element_labels:
+        raise errors.PartitionTableError(
+            "the partition table {0!r} has no data rows".format(path))
+    partitions = {
+        name: tuple(column) for name, column in zip(header[1:], columns)
+    }
+    return tuple(element_labels), partitions
+
+def get_partition_pairs(names, reference = None):
+    """
+    Returns a list of pairs of partition names to compare.
+
+    If `reference` is None, all pairwise combinations of `names` are
+    returned (in input order). Otherwise, `reference` is paired with each
+    of the other names.
+
+    >>> get_partition_pairs(["a", "b", "c"])
+    [('a', 'b'), ('a', 'c'), ('b', 'c')]
+    >>> get_partition_pairs(["a", "b", "c"], reference = "b")
+    [('b', 'a'), ('b', 'c')]
+    """
+    names = list(names)
+    if reference is None:
+        return list(itertools.combinations(names, 2))
+    if reference not in names:
+        raise errors.ArgumentError(
+            "reference partition {0!r} not found among the partitions: "
+            "{1}".format(reference, ", ".join(repr(n) for n in names)))
+    return [(reference, x) for x in names if x != reference]
+
+def compare_partitions(set_partition_1, set_partition_2, statistics = None):
+    """
+    Compares two SetPartition objects.
+
+    Returns a dict that maps the name of each requested statistic to its
+    value, in the order of `PARTITION_STATISTICS` (regardless of the order
+    in which they are requested). If `statistics` is None, all statistics are
+    returned. The partition distance is an int; all other values are floats.
+
+    Raises errors.ArgumentError if an unknown statistic is requested, and
+    errors.InvalidSetPartitionError if the partitions have different numbers
+    of elements.
+    """
+    if statistics is None:
+        requested = set(PARTITION_STATISTICS)
+    else:
+        requested = set(statistics)
+    unknown = requested.difference(PARTITION_STATISTICS)
+    if unknown:
+        raise errors.ArgumentError(
+            "unknown partition statistic(s): {0}; options are: {1}".format(
+                ", ".join(sorted(repr(s) for s in unknown)),
+                ", ".join(PARTITION_STATISTICS)))
+    n1 = set_partition_1.number_of_elements
+    n2 = set_partition_2.number_of_elements
+    if n1 != n2:
+        raise errors.InvalidSetPartitionError(
+            "cannot compare partitions with different numbers of elements "
+            "({0} and {1})".format(n1, n2))
+    functions = {
+        "partition_distance": lambda: int(
+            set_partition_1.distance(set_partition_2)),
+        "vi_distance": lambda: float(
+            set_partition_1.vi_distance(set_partition_2)),
+        "normalized_vi_distance": lambda: float(
+            set_partition_1.nvi_distance(set_partition_2)),
+        "adjusted_rand_index": lambda: float(
+            set_partition_1.ari_measure(set_partition_2)),
+    }
+    results = {}
+    for stat in PARTITION_STATISTICS:
+        if stat in requested:
+            results[stat] = functions[stat]()
+    return results
