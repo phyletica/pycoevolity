@@ -89,6 +89,14 @@ class TestSetPartition(unittest.TestCase):
         s2 = partition.Subset([1, 2])
         self.assertRaises(errors.InvalidSetPartitionError, partition.SetPartition, [s1, s2])
 
+    def test_missing_indices_listed_in_message(self):
+        s1 = partition.Subset([0, 1])
+        s2 = partition.Subset([3, 5])
+        with self.assertRaises(errors.InvalidSetPartitionError) as cm:
+            partition.SetPartition([s1, s2])
+        self.assertIn("Missing indices: 2, 4", str(cm.exception))
+        self.assertNotIn("Duplicate", str(cm.exception))
+
     def test_constructors(self):
         s1 = partition.Subset([0, 2])
         s2 = partition.Subset([1, 3])
