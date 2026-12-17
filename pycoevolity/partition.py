@@ -2,6 +2,7 @@
 
 import sys
 import os
+import collections
 import logging
 
 from munkres import Munkres
@@ -230,10 +231,11 @@ class SetPartition(object):
         for subset in self.subsets:
             for i in subset.set_of_indices:
                 all_indices.append(i)
+        counts = collections.Counter(all_indices)
         duplicates = []
         missing = []
         for i in range(0, (max(all_indices) + 1)):
-            n = all_indices.count(i)
+            n = counts[i]
             if n > 1:
                 duplicates.append(i)
             if n < 1:
