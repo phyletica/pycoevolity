@@ -911,6 +911,20 @@ class TestParsePartitionTable(PycoevolityTestCase):
         self.assertRaises(errors.PycoevolityError,
                 partition.parse_partition_table, path)
 
+    def test_error_empty_sep(self):
+        path = self.write_table(
+            "element\tp1\tp2\n"
+            "a\t0\t0\n")
+        self.assertRaises(errors.PycoevolityError,
+                partition.parse_partition_table, path, sep = "")
+
+    def test_error_not_utf8_text(self):
+        path = self.get_test_path(prefix = "partition-table-")
+        with open(path, "wb") as out:
+            out.write(b"element\tp1\tp2\na\t\xff\xfe\t0\n")
+        self.assertRaises(errors.PycoevolityError,
+                partition.parse_partition_table, path)
+
 
 class TestGetPartitionPairs(unittest.TestCase):
     def test_all_pairs_three(self):

@@ -424,6 +424,28 @@ class TestTableInput(PartitionDistanceCliTestCase):
             ("p2", "p3", SHIFTED),
         ])
 
+    def test_literal_backslash_t_sep_is_tab(self):
+        # From a shell, --sep '\t' passes two characters (backslash, t);
+        # the tool treats that as a tab.
+        path = self.write_table(
+            "element\tp1\tp2\n"
+            "a\t0\t0\n"
+            "b\t0\t1\n"
+            "c\t1\t0\n"
+            "d\t1\t1\n")
+        out, _ = self.run_cli(["--table", path, "--sep", "\\t"])
+        self.assert_results(out, [("p1", "p2", CROSSED)])
+
+    def test_actual_tab_sep(self):
+        path = self.write_table(
+            "element\tp1\tp2\n"
+            "a\t0\t0\n"
+            "b\t0\t1\n"
+            "c\t1\t0\n"
+            "d\t1\t1\n")
+        out, _ = self.run_cli(["--table", path, "--sep", "\t"])
+        self.assert_results(out, [("p1", "p2", CROSSED)])
+
     def test_comma_file_with_default_sep_is_error(self):
         # With the default tab separator this file has no partition columns
         path = self.write_table(
@@ -656,6 +678,32 @@ class TestErrors(PartitionDistanceCliTestCase):
         path = self.write_table("# only a comment\n\n")
         _, err = self.run_cli_error(["--table", path])
         self.assert_error_mentions(err, "header", "empty", "no ")
+
+    def test_table_empty_sep(self):
+        path = self.write_table(
+            "element\tp1\tp2\n"
+            "a\t0\t0\n"
+            "b\t0\t1\n")
+        _, err = self.run_cli_error(["--table", path, "--sep", ""])
+        self.assert_error_mentions(err, "sep", "separator")
+
+    def test_table_not_utf8_text(self):
+        path = self.get_test_path(prefix = "partition-table-")
+        with open(path, "wb") as out:
+            out.write(b"element\tp1\tp2\na\t\xff\xfe\t0\nb\t0\t1\n")
+        _, err = self.run_cli_error(["--table", path])
+        self.assert_error_mentions(err, "utf-8", "decode", "text")
+
+    def test_reference_with_no_partitions(self):
+        # The missing partitions are the problem, not the reference.
+        _, err = self.run_cli_error(["--reference", "1"])
+        self.assert_error_mentions(err, "at least 2")
+        for message in self.get_error_messages(err):
+            self.assertNotIn("reference", message)
+
+    def test_reference_with_one_partition(self):
+        _, err = self.run_cli_error(["--reference", "1", "0,0,1"])
+        self.assert_error_mentions(err, "at least 2")
 
 
 if __name__ == '__main__':

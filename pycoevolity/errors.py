@@ -15,3 +15,7 @@ class TempFSError(PycoevolityError):
 class InvalidSetPartitionError(PycoevolityError):
     def __init__(self, *args, **kwargs):
         PycoevolityError.__init__(self, *args, **kwargs)
+
+class PartitionTableError(PycoevolityError):
+    def __init__(self, *args, **kwargs):
+        PycoevolityError.__init__(self, *args, **kwargs)

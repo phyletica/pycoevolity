@@ -78,6 +78,23 @@ Example usage
 
     pyco-sumtimes --help
 
+Using the partition comparison tool
+-----------------------------------
+
+To compare set partitions of the same elements (e.g., true versus estimated
+groupings), use `pyco-partition-distance`. Partitions can be given inline as
+comma-separated subset labels:
+
+    pyco-partition-distance 0,0,1,1,2 A,A,B,C,C
+
+which writes a tab-delimited table of statistics to standard output:
+
+    partition_1	partition_2	partition_distance	vi_distance	normalized_vi_distance	adjusted_rand_index
+    1	2	1	0.5545177444479563	0.3445412464587145	0.375
+
+Partitions can also be read from the columns of a table using the `--table`
+option. See `pyco-partition-distance --help` for details.
+
 Acknowledgments
 ================
 
