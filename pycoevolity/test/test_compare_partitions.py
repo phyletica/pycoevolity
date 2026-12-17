@@ -1,8 +1,8 @@
 #! /usr/bin/env python
 
 """
-End-to-end tests of the ``pyco-partition-distance`` CLI
-(pycoevolity.cli.partition_distance).
+End-to-end tests of the ``pyco-compare-partitions`` CLI
+(pycoevolity.cli.compare_partitions).
 
 Expected statistic values are derived by hand from the definitions; see the
 comments on the module-level case dictionaries below.
@@ -15,7 +15,7 @@ import math
 import contextlib
 import logging
 
-from pycoevolity.cli import partition_distance
+from pycoevolity.cli import compare_partitions
 from pycoevolity.test.support.pycoevolity_test_case import PycoevolityTestCase
 
 _LOG = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ IDENTICAL = {
 }
 
 
-class PartitionDistanceCliTestCase(PycoevolityTestCase):
+class ComparePartitionsCliTestCase(PycoevolityTestCase):
     def setUp(self):
         self.set_up()
 
@@ -107,7 +107,7 @@ class PartitionDistanceCliTestCase(PycoevolityTestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                partition_distance.main(argv=argv)
+                compare_partitions.main(argv=argv)
             except SystemExit as e:
                 # An explicit successful exit is acceptable; anything else
                 # is a failure.
@@ -123,7 +123,7 @@ class PartitionDistanceCliTestCase(PycoevolityTestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit) as cm:
-                partition_distance.main(argv=argv)
+                compare_partitions.main(argv=argv)
         self.assertNotIn(cm.exception.code, (None, 0),
                 "expected a non-zero exit code")
         # No results table should have been written.
@@ -203,7 +203,7 @@ class PartitionDistanceCliTestCase(PycoevolityTestCase):
         return path
 
 
-class TestInlinePartitions(PartitionDistanceCliTestCase):
+class TestInlinePartitions(ComparePartitionsCliTestCase):
     def test_two_partitions(self):
         out, _ = self.run_cli(["0,0,1,1", "0,1,0,1"])
         self.assert_results(out, [("1", "2", CROSSED)])
@@ -291,7 +291,7 @@ class TestInlinePartitions(PartitionDistanceCliTestCase):
         self.assert_results(out, [("2", "1", CROSSED)])
 
 
-class TestStatisticFlags(PartitionDistanceCliTestCase):
+class TestStatisticFlags(ComparePartitionsCliTestCase):
     PARTS = ["0,0,1,1", "0,1,0,1", "0,0,1,2"]
     EXPECTED = [
         ("1", "2", CROSSED),
@@ -353,7 +353,7 @@ class TestStatisticFlags(PartitionDistanceCliTestCase):
         ], stats=["partition_distance", "vi_distance"])
 
 
-class TestTableInput(PartitionDistanceCliTestCase):
+class TestTableInput(ComparePartitionsCliTestCase):
     def test_tab_table_two_columns(self):
         path = self.write_table(
             "element\ttrue\testimated\n"
@@ -530,7 +530,7 @@ class TestTableInput(PartitionDistanceCliTestCase):
                 stats=["partition_distance", "adjusted_rand_index"])
 
 
-class TestSepWarning(PartitionDistanceCliTestCase):
+class TestSepWarning(ComparePartitionsCliTestCase):
     def test_sep_without_table_warns_and_runs(self):
         _, err_base = self.run_cli(["0,0,1,1", "0,1,0,1"])
         out, err = self.run_cli(["--sep", ",", "0,0,1,1", "0,1,0,1"])
@@ -553,7 +553,7 @@ class TestSepWarning(PartitionDistanceCliTestCase):
         self.assertNotIn("--sep", err)
 
 
-class TestErrors(PartitionDistanceCliTestCase):
+class TestErrors(ComparePartitionsCliTestCase):
     def test_table_and_inline_partitions(self):
         path = self.write_table(
             "element\tp1\tp2\n"

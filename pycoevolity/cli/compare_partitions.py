@@ -1,7 +1,7 @@
 #! /usr/bin/env python
 
 """
-CLI program for calculating distances between set partitions.
+CLI program for comparing set partitions.
 """
 
 import sys
@@ -28,11 +28,11 @@ Partitions can be given in one of two ways:
 1.  Inline, as comma-separated subset labels, one label per element. The
     partitions are named 1, 2, ... in the order given. E.g.:
 
-        pyco-partition-distance 0,0,1,1 A,B,A,C
+        pyco-compare-partitions 0,0,1,1 A,B,A,C
 
 2.  As a table with the --table option. E.g.:
 
-        pyco-partition-distance --table partitions.txt
+        pyco-compare-partitions --table partitions.txt
 
     The table is tab-delimited by default (see --sep). The first line is a
     header. The first column contains element names (its header is
@@ -110,7 +110,7 @@ def format_value(value):
 def main(argv = None):
     pycoevolity.write_splash(sys.stderr)
     parser = argparse.ArgumentParser(
-            prog = "pyco-partition-distance",
+            prog = "pyco-compare-partitions",
             description = _DESCRIPTION,
             epilog = _EPILOG,
             formatter_class = argparse.RawDescriptionHelpFormatter)

@@ -4,7 +4,7 @@ Version 0.6 (in development)
 Changes
 -------
 
--   Adding pyco-partition-distance command-line tool to compare set
+-   Adding pyco-compare-partitions command-line tool to compare set
     partitions of the same elements.
     -   For each pair of partitions (or each partition versus a reference
         partition), reports the partition distance, variation of information
