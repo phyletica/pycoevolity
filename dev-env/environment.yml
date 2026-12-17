@@ -20,3 +20,5 @@ dependencies:
   - numpy>=2.0
   - seaborn>=0.13
   - scikit-learn
+  - pandas>=1.2
+  - pyyaml>=5.1
