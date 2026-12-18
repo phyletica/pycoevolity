@@ -373,6 +373,7 @@ class Loci(object):
         self._remove_triallelic_sites = False
         self._convert_to_binary = False
         self._number_of_triallelic_sites = 0
+        self._number_of_loci_skipped = 0
         self._paths = []
         self._sequences_removed = {}
         self._label_suffix = None
@@ -392,6 +393,7 @@ class Loci(object):
         o._remove_triallelic_sites = self._remove_triallelic_sites
         o._convert_to_binary = self._convert_to_binary
         o._number_of_triallelic_sites = self._number_of_triallelic_sites
+        o._number_of_loci_skipped = self._number_of_loci_skipped
         o._paths = self._paths
         o._sequences_removed = self._sequences_removed
         o._label_suffix = self._label_suffix
@@ -472,8 +474,8 @@ class Loci(object):
                             (f"{name}{pop_suffix}",
                             s)
                         )
-                data._process_locus(sequences)
-                data._paths.append(alignment.path)
+                if data._process_locus(sequences):
+                    data._paths.append(alignment.path)
             assert len(data._numbers_of_sites) == len(data._tmp_locus_paths)
             yield comp, data
 
@@ -554,6 +556,12 @@ class Loci(object):
         self._populations = sorted(self._population_to_labels.keys())
 
     def _process_locus(self, sequences, remove_missing_columns = False):
+        """
+        Filter and record a locus.
+
+        Returns True if the locus was recorded, or False if it was skipped
+        because no sequences or no sites were left after filtering.
+        """
         sequences = [
                 (seq_label, seq if isinstance(seq, str) else "".join(seq))
                 for seq_label, seq in sequences]
@@ -569,6 +577,9 @@ class Loci(object):
                 else:
                     seqs.append((seq_label, seq_chars))
             sequences = seqs
+        if not sequences:
+            self._number_of_loci_skipped += 1
+            return False
         nsites = len(sequences[0][1])
         for label, seq in sequences:
             assert len(seq) == nsites, (
@@ -608,6 +619,9 @@ class Loci(object):
         if self._remove_triallelic_sites and (number_of_triallelic_sites > 0):
             columns = [c for c, is_tri in zip(columns, triallelic) if not is_tri]
             columns_changed = True
+        if not columns:
+            self._number_of_loci_skipped += 1
+            return False
 
         ######################################################################
         # Ecoevolity has option to automatically re-code triallelic sites, so
@@ -701,6 +715,7 @@ class Loci(object):
                 l = self._label_change_dict.get(label, label)
                 self._labels.add(l)
                 out.write("{0}\t{1}\n".format(l, seq.upper()))
+        return True
 
     def _parse_loci_file(self):
         with ReadFile(self._paths[0]) as stream:
@@ -787,6 +802,11 @@ class Loci(object):
         return 0
 
     number_of_triallelic_sites_removed = property(_get_number_of_triallelic_sites_removed)
+
+    def _get_number_of_loci_skipped(self):
+        return self._number_of_loci_skipped
+
+    number_of_loci_skipped = property(_get_number_of_loci_skipped)
 
     def _get_removed_sequence_counts(self):
         return self._sequences_removed
@@ -1151,7 +1171,7 @@ class Loci(object):
             pop_sample_sizes = [0 for p in self._populations]
             with open(path, "w") as out:
                 for pop_index, pop in enumerate(self._populations):
-                    for l in self._population_to_labels[pop]:
+                    for l in sorted(self._population_to_labels[pop]):
                         if l in seqs:
                             s = seqs.pop(l)
                             if locus_length is None:
@@ -1244,9 +1264,12 @@ class Loci(object):
                             sequence = seq))
 
     def _parse_fasta_files(self):
+        recorded_paths = []
         for path in self._paths:
             seqs = self.parse_fasta_file(path)
-            self._process_locus(seqs)
+            if self._process_locus(seqs):
+                recorded_paths.append(path)
+        self._paths = recorded_paths
         assert len(self._numbers_of_sites) == len(self._tmp_locus_paths)
 
     def _parse_label_change_map(self, path):

@@ -124,6 +124,9 @@ def main(argv = sys.argv):
             data.number_of_triallelic_sites_found))
     sys.stderr.write("\tNumber of triallelic sites removed: {0}\n".format(
             data.number_of_triallelic_sites_removed))
+    if data.number_of_loci_skipped > 0:
+        sys.stderr.write("\tNumber of loci skipped (no sites or sequences left): {0}\n".format(
+                data.number_of_loci_skipped))
     if seqs_removed:
         sys.stderr.write("\tNumber of sequences removed:\n")
         for n, c in seqs_removed.items():

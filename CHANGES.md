@@ -98,6 +98,13 @@ Bug fixes
     (`make_directory` was not imported).
 -   Adding the missing `--with-replacement` option to `fastas2fastas`; using
     `--number-of-loci` previously always failed with an `AttributeError`.
+-   Loci left with no sites (all columns missing, or all triallelic with
+    `--remove-triallelic-sites`) made writing alignments fail with a
+    `ValueError`, and loci left with no sequences after `--sample-to-delete`
+    made parsing fail with an `IndexError`. Such loci are now skipped, and
+    the number skipped is reported.
+-   FASTA files written by `loci2dppmsbayes` now list sequences in a
+    reproducible (sorted) order within each population.
 
 
 Version 0.5

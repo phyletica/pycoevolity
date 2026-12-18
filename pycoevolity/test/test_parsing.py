@@ -5,6 +5,7 @@ import os
 import sys
 import math
 import gc
+import subprocess
 try:
     from StringIO import StringIO
 except ImportError:
@@ -14,6 +15,7 @@ import logging
 from pycoevolity import parsing
 from pycoevolity.test.support.pycoevolity_test_case import PycoevolityTestCase
 from pycoevolity.test.support import package_paths
+from pycoevolity.test import TestLevel
 from pycoevolity.test import test_utils 
 
 _LOG = logging.getLogger(__name__)
@@ -2282,6 +2284,587 @@ class LociTempFileLifetimeTestCase(LociTestBase):
         del d
         gc.collect()
         self.assertFalse(os.path.exists(base_dir))
+
+
+class LociSkipAllMissingPyradTestCase(LociTestBase):
+    """
+    Case 1: a pyRAD locus whose columns are all missing data is skipped.
+    """
+
+    def get_path(self):
+        # Locus 1: 4 sites, all kept (column 4 is T/A).
+        # Locus 2: N becomes ? first, then every column is ?/- only:
+        #   column 1: ? N -> ? ?
+        #   column 2: - ? 
+        #   column 3: N - -> ? -
+        #   so all 3 columns are dropped and the locus has no sites.
+        # Locus 3: 2 sites, both kept.
+        return self.write_pyrad([
+                [(">a", "ACGT"), (">b", "ACGA")],
+                [(">a", "?-N"), (">b", "N?-")],
+                [(">a", "GG"), (">b", "GC")],
+                ])
+
+    def test_counts(self):
+        data = parsing.Loci.from_pyrad(self.get_path())
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.number_of_sites, 6)
+        self.assertEqual(data.number_of_taxa, 2)
+        self.assertEqual(data.labels, [">a", ">b"])
+        self.assertEqual(data.number_of_triallelic_sites_found, 0)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+
+    def test_clone_keeps_skipped_count(self):
+        data = parsing.Loci.from_pyrad(self.get_path())
+        c = data.clone()
+        self.assertEqual(c.number_of_loci_skipped, 1)
+        self.assertEqual(c.number_of_loci, 2)
+
+    def test_phylip(self):
+        data = parsing.Loci.from_pyrad(self.get_path())
+        self.assertEqual(self.get_phylip(data),
+                "2 6\n"
+                ">a    ACGT\n"
+                ">b    ACGA\n"
+                "\n"
+                "GG\n"
+                "GC\n")
+
+    def test_nexus(self):
+        data = parsing.Loci.from_pyrad(self.get_path())
+        s = StringIO()
+        data.write_nexus(s,
+                include_charset_block = True,
+                include_charpartition = True)
+        self.assertEqual(s.getvalue(),
+                "#NEXUS\n"
+                "\n"
+                "BEGIN TAXA;\n"
+                "    DIMENSIONS NTAX=2;\n"
+                "    TAXLABELS\n"
+                "        >a\n"
+                "        >b\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN CHARACTERS;\n"
+                "    DIMENSIONS NCHAR=6;\n"
+                "    FORMAT DATATYPE=DNA MISSING=? GAP=- INTERLEAVE=YES;\n"
+                "    MATRIX\n"
+                "        >a    ACGT\n"
+                "        >b    ACGA\n"
+                "\n"
+                "        >a    GG\n"
+                "        >b    GC\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-4;\n"
+                "    CHARSET locus2=5-6;\n"
+                "END;\n"
+                "\n"
+                "BEGIN SETS;\n"
+                "    CHARPARTITION loci =\n"
+                "        1: 1-4,\n"
+                "        2: 5-6;\n"
+                "END;\n")
+
+
+class LociSkipAllTriallelicTestCase(LociTestBase):
+    """
+    Case 2: a locus whose sites are all triallelic is skipped when
+    triallelic sites are removed, and kept otherwise.
+    """
+
+    def get_path(self):
+        # Locus 1: A/A and C/T -> 2 sites, none triallelic.
+        # Locus 2: column 1 A, Y -> A, C, T (triallelic)
+        #          column 2 R, C -> A, G, C (triallelic)
+        # Locus 3: G/T -> 1 site.
+        return self.write_pyrad([
+                [(">a", "AC"), (">b", "AT")],
+                [(">a", "AR"), (">b", "YC")],
+                [(">a", "G"), (">b", "T")],
+                ])
+
+    def test_remove_triallelic_skips(self):
+        data = parsing.Loci.from_pyrad(self.get_path(),
+                remove_triallelic_sites = True)
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 2)
+        self.assertEqual(data.labels, [">a", ">b"])
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    AC\n"
+                ">b    AT\n"
+                "\n"
+                "G\n"
+                "T\n")
+        s = StringIO()
+        data.write_nexus_charset_block(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-2;\n"
+                "    CHARSET locus2=3-3;\n"
+                "END;\n")
+
+    def test_remove_triallelic_and_binary_skips(self):
+        # Locus 1 column 2: state0 C, T -> 0 2. Locus 3: state0 G -> 0 2.
+        data = parsing.Loci.from_pyrad(self.get_path(),
+                remove_triallelic_sites = True,
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 2)
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    00\n"
+                ">b    02\n"
+                "\n"
+                "0\n"
+                "2\n")
+
+    def test_keep_triallelic_keeps_locus(self):
+        # Passes before the change.
+        data = parsing.Loci.from_pyrad(self.get_path())
+        self.assertEqual(data.number_of_loci, 3)
+        self.assertEqual(data.number_of_sites, 5)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+        self.assertEqual(self.get_phylip(data),
+                "2 5\n"
+                ">a    AC\n"
+                ">b    AT\n"
+                "\n"
+                "AR\n"
+                "YC\n"
+                "\n"
+                "G\n"
+                "T\n")
+
+
+class LociSkipAllSequencesRemovedTestCase(LociTestBase):
+    """
+    Case 3: a pyRAD locus whose sequences are all removed is skipped.
+    """
+
+    def test_middle_locus(self):
+        path = self.write_pyrad([
+                [(">a", "AC"), (">b", "AG")],
+                [(">c", "TT"), (">d", "TA")],
+                [(">a", "G"), (">b", "C"), (">c", "A")],
+                ])
+        data = parsing.Loci.from_pyrad(path,
+                sequence_ids_to_remove = [">c", ">d"])
+        # >c is in loci 2 and 3; >d only in locus 2.
+        self.assertEqual(data.removed_sequence_counts, {">c": 2, ">d": 1})
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(data.labels, [">a", ">b"])
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    AC\n"
+                ">b    AG\n"
+                "\n"
+                "G\n"
+                "C\n")
+
+    def test_last_locus(self):
+        path = self.write_pyrad([
+                [(">a", "AC"), (">b", "AG")],
+                [(">a", "G"), (">b", "C")],
+                [(">c", "TT"), (">d", "TA")],
+                ])
+        data = parsing.Loci.from_pyrad(path,
+                sequence_ids_to_remove = [">c", ">d"])
+        self.assertEqual(data.removed_sequence_counts, {">c": 1, ">d": 1})
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    AC\n"
+                ">b    AG\n"
+                "\n"
+                "G\n"
+                "C\n")
+
+
+class LociSkippedLabelsTestCase(LociTestBase):
+    """
+    Case 4: a taxon found only in skipped loci is left out.
+    """
+
+    def test_taxon_only_in_all_missing_locus(self):
+        # Locus 2 is all missing (N -> ?), and >z appears only there.
+        path = self.write_pyrad([
+                [(">a", "AC"), (">b", "AT")],
+                [(">a", "??"), (">b", "--"), (">z", "NN")],
+                [(">a", "G"), (">b", "C")],
+                ])
+        data = parsing.Loci.from_pyrad(path)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.labels, [">a", ">b"])
+        self.assertEqual(data.number_of_taxa, 2)
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    AC\n"
+                ">b    AT\n"
+                "\n"
+                "G\n"
+                "C\n")
+        self.assertEqual(data.get_nexus_taxa_block(),
+                "BEGIN TAXA;\n"
+                "    DIMENSIONS NTAX=2;\n"
+                "    TAXLABELS\n"
+                "        >a\n"
+                "        >b\n"
+                "    ;\n"
+                "END;")
+
+    def test_taxon_only_in_triallelic_locus(self):
+        # Locus 2: A/C/G in both columns; >c appears only there.
+        path = self.write_fasta([("a", "AC"), ("b", "AT")])
+        skipped = self.write_fasta([("a", "AA"), ("b", "CC"), ("c", "GG")])
+        data = parsing.Loci.from_fastas([path, skipped],
+                remove_triallelic_sites = True)
+        self.assertEqual(data.number_of_loci, 1)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.labels, ["a", "b"])
+        self.assertEqual(data.number_of_taxa, 2)
+        self.assertEqual(self.get_phylip(data),
+                "2 2\n"
+                "a    AC\n"
+                "b    AT\n")
+
+
+class LociSkippedFastaInputTestCase(LociTestBase):
+    """
+    Case 5: with FASTA input, a skipped locus does not shift the names of
+    the files written by write_union_fasta_files.
+    """
+
+    def register_dir_contents(self, directory):
+        LociSamplingWithReplacementTestCase.register_dir_contents(
+                self, directory)
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def get_data(self):
+        in_dir = self.get_test_subdir(prefix = "temp-in-dir")
+        paths = []
+        for name, seqs in (
+                ("alpha.fasta", [("a", "AC"), ("b", "AT")]),
+                # Both columns triallelic: A, Y -> A C T; R, C -> A G C
+                ("beta.fasta", [("a", "AR"), ("b", "YC")]),
+                ("gamma.fasta", [("a", "TTG"), ("c", "TGG")]),
+                ):
+            path = os.path.join(in_dir, name)
+            with open(path, "w") as out:
+                for label, seq in seqs:
+                    out.write(">{0}\n{1}\n".format(label, seq))
+            self.register_file(path)
+            paths.append(path)
+        return parsing.Loci.from_fastas(paths,
+                remove_triallelic_sites = True)
+
+    alpha = ">a\nAC\n>b\nAT\n>c\n??\n"
+    gamma = ">a\nTTG\n>b\n???\n>c\nTGG\n"
+
+    def test_counts_and_nexus(self):
+        data = self.get_data()
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        self.assertEqual(data.number_of_sites, 5)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 2)
+        s = StringIO()
+        data.write_nexus(s, include_charset_block = True)
+        self.assertEqual(s.getvalue(),
+                "#NEXUS\n"
+                "\n"
+                "BEGIN TAXA;\n"
+                "    DIMENSIONS NTAX=3;\n"
+                "    TAXLABELS\n"
+                "        a\n"
+                "        b\n"
+                "        c\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN CHARACTERS;\n"
+                "    DIMENSIONS NCHAR=5;\n"
+                "    FORMAT DATATYPE=DNA MISSING=? GAP=- INTERLEAVE=YES;\n"
+                "    MATRIX\n"
+                "        a    AC\n"
+                "        b    AT\n"
+                "        c    ??\n"
+                "\n"
+                "        a    TTG\n"
+                "        b    ???\n"
+                "        c    TGG\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-2;\n"
+                "    CHARSET locus2=3-5;\n"
+                "END;\n")
+
+    def test_write_union_fasta_files(self):
+        data = self.get_data()
+        out_dir = self.get_test_subdir(prefix = "temp-out-dir")
+        try:
+            data.write_union_fasta_files(out_dir)
+        finally:
+            self.register_dir_contents(out_dir)
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                ["alpha.fasta", "gamma.fasta"])
+        self.assertEqual(self.read(os.path.join(out_dir, "alpha.fasta")),
+                self.alpha)
+        self.assertEqual(self.read(os.path.join(out_dir, "gamma.fasta")),
+                self.gamma)
+
+    def test_write_union_fasta_files_sampled(self):
+        # Recorded loci are alpha (0) and gamma (1). Draws 1, 1 -> [1, 1].
+        data = self.get_data()
+        rng = StubRng([1, 1])
+        data.sample_loci(rng, 2, with_replacement = True)
+        self.assertEqual(rng.randint_calls, [(0, 1), (0, 1)])
+        out_dir = self.get_test_subdir(prefix = "temp-out-dir")
+        try:
+            data.write_union_fasta_files(out_dir)
+        finally:
+            self.register_dir_contents(out_dir)
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                ["gamma-copy2.fasta", "gamma.fasta"])
+        self.assertEqual(self.read(os.path.join(out_dir, "gamma.fasta")),
+                self.gamma)
+        self.assertEqual(
+                self.read(os.path.join(out_dir, "gamma-copy2.fasta")),
+                self.gamma)
+
+    def test_all_missing_fasta_locus_is_kept(self):
+        # FASTA input does not drop missing columns, so an all-missing
+        # FASTA locus still has sites and is not skipped.
+        path0 = self.write_fasta([("a", "AC"), ("b", "AT")])
+        path1 = self.write_fasta([("a", "?-"), ("b", "??")])
+        data = parsing.Loci.from_fastas([path0, path1])
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 0)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(self.get_phylip(data),
+                "2 4\n"
+                "a    AC\n"
+                "b    AT\n"
+                "\n"
+                "?-\n"
+                "??\n")
+
+
+class LociSkippedDownstreamTestCase(LociTestBase):
+    """
+    Case 6: missing-data code, sampling and splitting after a skip.
+    """
+
+    def get_missing_data(self):
+        # Locus 1: >a AC, >b A?, >c ?? (columns A A ? and C ? ? are kept)
+        # Locus 2: all missing (N -> ?), skipped.
+        # Locus 3: >a G, >b ?, >c ?
+        path = self.write_pyrad([
+                [(">a", "AC"), (">b", "A?"), (">c", "??")],
+                [(">a", "??"), (">b", "-?"), (">c", "N-")],
+                [(">a", "G"), (">b", "?"), (">c", "?")],
+                ])
+        return parsing.Loci.from_pyrad(path)
+
+    def test_missing_data_proportions(self):
+        data = self.get_missing_data()
+        self.assertEqual(data.number_of_loci_skipped, 1)
+        data.populate_missing_data_proportions_matrix()
+        # Rows are loci, columns are labels >a, >b, >c.
+        self.assertEqual(data._missing_data_proportions, [
+                [0.0, 0.5, 1.0],
+                [0.0, 1.0, 1.0],
+                ])
+        self.assertEqual(
+                data.get_num_samples_with_data_per_locus(
+                        max_missing_prop = 0.9),
+                [2, 1])
+
+    def test_remove_missing_individuals(self):
+        # >c is all missing in both recorded loci, so it is removed.
+        data = self.get_missing_data()
+        data.remove_missing_individuals(min_missing_proportion = 1.0)
+        self.assertEqual(data.labels, [">a", ">b"])
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    AC\n"
+                ">b    A?\n"
+                "\n"
+                "G\n"
+                "?\n")
+
+    def get_sampling_data(self):
+        # Recorded loci (index: sites): 0: 1, 1: 2, 2: 3. The second locus
+        # of the file is all missing and skipped.
+        path = self.write_pyrad([
+                [(">a", "A"), (">b", "C")],
+                [(">a", "?"), (">b", "-")],
+                [(">a", "AC"), (">b", "AG")],
+                [(">a", "ACG"), (">b", "ACT")],
+                ])
+        return parsing.Loci.from_pyrad(path)
+
+    def test_sample_without_replacement(self):
+        data = self.get_sampling_data()
+        self.assertEqual(data.number_of_loci, 3)
+        rng = StubRng([2, 0])
+        data.sample_loci(rng, 2, with_replacement = False)
+        self.assertEqual(rng.calls, [([0, 1, 2], 2)])
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(self.get_phylip(data),
+                "2 4\n"
+                ">a    A\n"
+                ">b    C\n"
+                "\n"
+                "ACG\n"
+                "ACT\n")
+
+    def test_sample_with_replacement(self):
+        data = self.get_sampling_data()
+        rng = StubRng([2, 2])
+        data.sample_loci(rng, 2, with_replacement = True)
+        self.assertEqual(rng.randint_calls, [(0, 2), (0, 2)])
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_sites, 6)
+        self.assertEqual(self.get_phylip(data),
+                "2 6\n"
+                ">a    ACG\n"
+                ">b    ACT\n"
+                "\n"
+                "ACG\n"
+                "ACT\n")
+
+    def test_split(self):
+        # ceil(3 / 2) = 2 loci sampled: indices [0, 1]; the rest is [2].
+        data = self.get_sampling_data()
+        rng = StubRng([1, 0])
+        set2 = data.split_loci(rng, auto_annotate_labels = False)
+        self.assertEqual(rng.calls, [([0, 1, 2], 2)])
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(set2.number_of_loci, 1)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(set2.number_of_sites, 3)
+        self.assertEqual(self.get_phylip(data),
+                "2 3\n"
+                ">a    A\n"
+                ">b    C\n"
+                "\n"
+                "AC\n"
+                "AG\n")
+        self.assertEqual(self.get_phylip(set2),
+                "2 3\n"
+                ">a    ACG\n"
+                ">b    ACT\n")
+
+
+class LociNoSkipTestCase(LociTestBase):
+    """
+    Case 7: with no empty loci, nothing is skipped.
+    """
+
+    def test_pyrad(self):
+        path = self.write_pyrad([
+                [(">a", "AC"), (">b", "AT")],
+                [(">a", "G?"), (">b", "C-")],
+                ])
+        # Locus 2 column 2 (? -) is dropped: 2 + 1 = 3 sites.
+        data = parsing.Loci.from_pyrad(path)
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_loci_skipped, 0)
+        self.assertEqual(data.number_of_sites, 3)
+
+    def test_fasta(self):
+        path = self.write_fasta([("a", "AC"), ("b", "AT")])
+        data = parsing.Loci.from_fastas([path])
+        self.assertEqual(data.number_of_loci, 1)
+        self.assertEqual(data.number_of_loci_skipped, 0)
+
+
+class LociFastaFileOrderTestCase(LociTestBase):
+    """
+    Case 9: write_fasta_files lists each population's sequences in sorted
+    label order, whatever the string-hash seed.
+    """
+
+    seqs = [
+            ("pop1-d", "AAAG"),
+            ("pop2-z", "AAAA"),
+            ("pop1-a", "AAGA"),
+            ("pop1-c", "AGAA"),
+            ("pop2-y", "GGGG"),
+            ("pop1-b", "GAAA"),
+            ]
+
+    expected = (
+            ">pop1-a\nAAGA\n"
+            ">pop1-b\nGAAA\n"
+            ">pop1-c\nAGAA\n"
+            ">pop1-d\nAAAG\n"
+            ">pop2-y\nGGGG\n"
+            ">pop2-z\nAAAA\n")
+
+    script = (
+            "import io, os, sys, tempfile\n"
+            "from pycoevolity import parsing\n"
+            "data = parsing.Loci.from_fastas([sys.argv[1]])\n"
+            "with tempfile.TemporaryDirectory() as d:\n"
+            "    data.write_fasta_files(d, sample_table_stream = io.StringIO())\n"
+            "    with open(os.path.join(d, 'pair-0-locus-0.fasta')) as f:\n"
+            "        sys.stdout.write(f.read())\n")
+
+    def test_sorted_in_process(self):
+        path = self.write_fasta(self.seqs)
+        data = parsing.Loci.from_fastas([path])
+        out_dir = self.get_test_subdir(prefix = "temp-fasta-dir")
+        try:
+            data.write_fasta_files(out_dir, sample_table_stream = StringIO())
+        finally:
+            LociSamplingWithReplacementTestCase.register_dir_contents(
+                    self, out_dir)
+        self.assertEqual(os.listdir(out_dir), ["pair-0-locus-0.fasta"])
+        with open(os.path.join(out_dir, "pair-0-locus-0.fasta")) as f:
+            self.assertEqual(f.read(), self.expected)
+
+    def test_sorted_across_hash_seeds(self):
+        # Each seed runs in a new Python process, which is slow, so only
+        # two seeds are tried below the SLOW testing level.
+        seeds = ("0", "1")
+        if TestLevel.get_current_level() >= TestLevel.SLOW:
+            seeds = ("0", "1", "2", "3", "4", "5", "6", "7")
+        path = self.write_fasta(self.seqs)
+        for seed in seeds:
+            env = dict(os.environ)
+            env["PYTHONHASHSEED"] = seed
+            result = subprocess.run(
+                    [sys.executable, "-c", self.script, path],
+                    env = env,
+                    capture_output = True,
+                    text = True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, self.expected,
+                    "PYTHONHASHSEED={0}".format(seed))
 
 
 if __name__ == '__main__':
