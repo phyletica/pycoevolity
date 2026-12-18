@@ -1,0 +1,7 @@
+---
+markers_are_dominant: false
+population_labels: [c1sp1, c1sp2]
+allele_count_patterns:
+    - [[1, 4], [1, 4]]
+    - [[0, 4], [2, 4]]
+pattern_weights: [300, 200]

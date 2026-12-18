@@ -58,11 +58,11 @@ pyco-sumchains          = "pycoevolity.cli.sumchains:main"
 pyco-dummy-data         = "pycoevolity.cli.dummy_data:main"
 pyco-sumloci            = "pycoevolity.cli.sum_locus_overlap:main"
 pyco-compare-partitions = "pycoevolity.cli.compare_partitions:main"
-pyco-eco-prep-sims      = "pycoevolity.cli.ecoevolity_prepare_sims:main_cli"
-pyco-eco-analyze-sims   = "pycoevolity.cli.ecoevolity_analyze_sims:main_cli"
-pyco-eco-sum-sims       = "pycoevolity.cli.ecoevolity_sum_sims:main_cli"
-pyco-eco-viz-sims       = "pycoevolity.cli.ecoevolity_viz_sims:main_cli"
-pyco-eco-vet-prior      = "pycoevolity.cli.ecoevolity_vet_prior_sampling:main_cli"
+pyco-eco-prep-sims      = "pycoevolity.cli.ecoevolity_prepare_sims:main"
+pyco-eco-analyze-sims   = "pycoevolity.cli.ecoevolity_analyze_sims:main"
+pyco-eco-sum-sims       = "pycoevolity.cli.ecoevolity_sum_sims:main"
+pyco-eco-viz-sims       = "pycoevolity.cli.ecoevolity_viz_sims:main"
+pyco-eco-vet-prior      = "pycoevolity.cli.ecoevolity_vet_prior_sampling:main"
 
 [project.urls]
 homepage = "https://github.com/phyletica/pycoevolity" 
@@ -78,7 +78,7 @@ addopts = "--cov --doctest-modules"
 include-package-data = true
 
 [tool.setuptools.package-data]
-"pycoevolity.test" = ["data/*"]
+"pycoevolity.test" = ["data/*", "data/**/*"]
 
 [tool.setuptools_scm]
 # This section must exist, even if empty

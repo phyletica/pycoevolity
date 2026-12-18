@@ -1,0 +1,275 @@
+======================================================================
+                              Ecoevolity
+                  Estimating evolutionary coevality
+       Version 1.1.2 (HEAD 9037561: 2026-12-14T09:17:01-06:00)
+======================================================================
+
+Seed: 1
+Ignoring data in order to sample from the prior distribution...
+Config path: exp.yml
+Parsing config file...
+
+----------------------------------------------------------------------
+---
+event_model_prior:
+    dirichlet_process:
+        parameters:
+            concentration:
+                value: 1.5
+                estimate: true
+                prior:
+                    gamma_distribution:
+                        shape: 4
+                        scale: 0.5
+event_time_prior:
+    exponential_distribution:
+        mean: 0.02
+mcmc_settings:
+    chain_length: 2000
+    sample_frequency: 20
+comparisons:
+- comparison:
+    path: ../data/comp1.yml
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: '-'
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10
+                    scale: 0.0005
+        root_relative_population_size:
+            value: 1
+            estimate: false
+        mutation_rate:
+            value: 1
+            estimate: false
+        freq_1:
+            value: 0.5
+            estimate: false
+    operators:
+        TimeSizeRateMixer:
+            weight: 0
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 0
+            scale: 0.1
+        RootPopulationSizeScaler:
+            weight: 1
+            scale: 0.1
+        LeafPopulationSizeScaler:
+            weight: 0
+            scale: 0.1
+        MutationRateScaler:
+            weight: 0
+            scale: 0.3
+        FreqMover:
+            weight: 0
+            window: 0.1
+        TimeRootSizeMixer:
+            weight: 0
+            scale: 0.05
+- comparison:
+    path: ../data/comp2.yml
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: '-'
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10
+                    scale: 0.0005
+        root_relative_population_size:
+            value: 1
+            estimate: false
+        mutation_rate:
+            value: 1
+            estimate: false
+        freq_1:
+            value: 0.5
+            estimate: false
+    operators:
+        TimeSizeRateMixer:
+            weight: 0
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 0
+            scale: 0.1
+        RootPopulationSizeScaler:
+            weight: 1
+            scale: 0.1
+        LeafPopulationSizeScaler:
+            weight: 0
+            scale: 0.1
+        MutationRateScaler:
+            weight: 0
+            scale: 0.3
+        FreqMover:
+            weight: 0
+            window: 0.1
+        TimeRootSizeMixer:
+            weight: 0
+            scale: 0.05
+- comparison:
+    path: ../data/comp3.yml
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: '-'
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10
+                    scale: 0.0005
+        root_relative_population_size:
+            value: 1
+            estimate: false
+        mutation_rate:
+            value: 1
+            estimate: false
+        freq_1:
+            value: 0.5
+            estimate: false
+    operators:
+        TimeSizeRateMixer:
+            weight: 0
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 0
+            scale: 0.1
+        RootPopulationSizeScaler:
+            weight: 1
+            scale: 0.1
+        LeafPopulationSizeScaler:
+            weight: 0
+            scale: 0.1
+        MutationRateScaler:
+            weight: 0
+            scale: 0.3
+        FreqMover:
+            weight: 0
+            window: 0.1
+        TimeRootSizeMixer:
+            weight: 0
+            scale: 0.05
+operator_settings:
+    auto_optimize: true
+    auto_optimize_delay: 100
+    operators:
+        ModelOperator:
+            weight: 10
+            number_of_auxiliary_categories: 4
+        ConcentrationScaler:
+            weight: 3
+            scale: 1
+        TimeSizeRateMixer:
+            weight: 6
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 1
+            scale: 0.1
+        TimeRootSizeMixer:
+            weight: 6
+            scale: 0.05
+----------------------------------------------------------------------
+
+Configuring model...
+
+----------------------------------------------------------------------
+Summary of data from 3 comparisons:
+    Summary of data from '../data/comp1.yml':
+        Genotypes: diploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 500
+        Number of variable sites: 500
+        Number of patterns: 2
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c1sp1 (4)
+            c1sp2 (4)
+    Summary of data from '../data/comp2.yml':
+        Genotypes: diploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 400
+        Number of variable sites: 400
+        Number of patterns: 2
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c2sp1 (4)
+            c2sp2 (4)
+    Summary of data from '../data/comp3.yml':
+        Genotypes: diploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 300
+        Number of variable sites: 300
+        Number of patterns: 2
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c3sp1 (4)
+            c3sp2 (4)
+----------------------------------------------------------------------
+
+Number of threads: 1
+Firing up MCMC...
+State log path: /tmp/tmpzzmqz_ke/exp-state-run-1.log
+Operator log path: /tmp/tmpzzmqz_ke/exp-operator-run-1.log
+generation	ln_likelihood	ln_prior	number_of_events	concentration	time_prior_parameter_0
+0	0	24.8793	3	1.5	0.02
+200	0	22.8128	3	2.96754	0.02
+400	0	15.2323	1	2.76647	0.02
+600	0	18.4544	2	1.24796	0.02
+800	0	21.1321	2	1.02615	0.02
+1000	0	19.4289	2	1.46668	0.02
+1200	0	19.4148	3	1.68686	0.02
+1400	0	17.8054	1	0.753644	0.02
+1600	0	13.8254	1	1.28649	0.02
+1800	0	15.7773	2	4.09594	0.02
+2000	0	18.934	3	3.61222	0.02
+
+Operator stats:
+name	number_accepted	number_rejected	weight	weight_prob	tuning_parameter
+DirichletProcessGibbsSampler	699	0	10	0.344828	none	
+ConcentrationScaler	88	126	3	0.103448	1.69661	
+TimeSizeRateMixer	539	328	6	0.206897	0.669976	
+TimeRootSizeMixer	524	277	6	0.206897	0.524274	
+EventTimeScaler	2290	999	1	0.0344828	2.31716	
+RootPopulationSizeScaler0	561	316	1	0.0344828	0.791877	
+RootPopulationSizeScaler1	569	318	1	0.0344828	0.762306	
+RootPopulationSizeScaler2	543	336	1	0.0344828	0.79411	
+
+Runtime: 0 seconds.

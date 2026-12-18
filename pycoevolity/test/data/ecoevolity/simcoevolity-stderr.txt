@@ -1,0 +1,57 @@
+======================================================================
+                             Simcoevolity
+                  Simulating evolutionary coevality
+
+                               Part of:
+                              Ecoevolity
+       Version 1.1.2 (HEAD 9037561: 2026-12-14T09:17:01-06:00)
+======================================================================
+
+Seed: 1
+Number of simulation replicates: 1
+Number of sites simulated per locus: 1
+Config path: exp.yml
+Prior config path: exp.yml
+Parsing config file...
+Configuring model for simulations...
+
+----------------------------------------------------------------------
+Summary of data from 3 comparisons:
+    Summary of data from '../data/comp1.yml':
+        Genotypes: diploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 500
+        Number of variable sites: 500
+        Number of patterns: 2
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c1sp1 (4)
+            c1sp2 (4)
+    Summary of data from '../data/comp2.yml':
+        Genotypes: diploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 400
+        Number of variable sites: 400
+        Number of patterns: 2
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c2sp1 (4)
+            c2sp2 (4)
+    Summary of data from '../data/comp3.yml':
+        Genotypes: diploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 300
+        Number of variable sites: 300
+        Number of patterns: 2
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c3sp1 (4)
+            c3sp2 (4)
+----------------------------------------------------------------------
+
+Starting simulations...
+Simulating data set 1 of 1
+Runtime: 0 seconds.

@@ -17,20 +17,30 @@ Changes
     -   `pyco-eco-prep-sims`: simulates data sets with simcoevolity under one
         or more ecoevolity configs and writes a JSON simulation-data file that
         records the simulations and the analyses to run on them
-        (`--append-to` adds simulations to an existing study).
+        (`--append-to` adds simulations to an existing study). If simulating
+        fails, the files it wrote are removed and the JSON file is not
+        changed.
     -   `pyco-eco-analyze-sims`: runs ecoevolity MCMC chains on the simulated
-        data sets in parallel, with a per-chain timeout and retries.
+        data sets in parallel, with a per-chain timeout (0 means none) and
+        retries. Ctrl-C (or SIGTERM) stops it promptly, killing the running
+        chains and recording the ones that finished in the JSON file, so a
+        rerun only runs the rest. The JSON file is written atomically.
     -   `pyco-eco-sum-sims`: summarizes the results into a
         `results-summary.tsv.gz` table, with options for the credible-interval
         percentage, the model distance (partition distance, VI, or ARI),
-        config labels, and event times in coalescent units.
+        config labels, and event times in coalescent units. The table
+        includes the numbers of models and numbers of events tied for the
+        highest posterior probability (`number_of_map_models`,
+        `number_of_map_num_events`).
     -   `pyco-eco-viz-sims`: plots grids of true versus estimated values,
         number-of-events results, and violin plots from the summary table,
         with options for highlighting poor MCMC mixing (PSRF and ESS) and
         styling plots.
     -   `pyco-eco-vet-prior`: samples from the prior with ecoevolity and plots
         the samples against the expected prior distributions (CDF, Q-Q, and
-        number-of-events plots) to check prior sampling.
+        number-of-events plots) to check prior sampling. Priors it cannot
+        sample (e.g., a gamma prior given with `prior_mean_number_of_events`)
+        are skipped with a warning.
 -   Adding `--plot-ext` option to `pyco-sumtimes` and `pyco-sumevents` to
     choose the format of the matplotlib plot (e.g., pdf, svg, png). The
     plotting code of these tools moved to the new `pycoevolity.plotting`
@@ -105,6 +115,8 @@ Bug fixes
     the number skipped is reported.
 -   FASTA files written by `loci2dppmsbayes` now list sequences in a
     reproducible (sorted) order within each population.
+-   Fixing an assertion in `PosteriorSample` that checked the number of
+    populations of each comparison (it was always true).
 
 
 Version 0.5

@@ -6,9 +6,10 @@ import random
 import argparse
 
 import pycoevolity
+from pycoevolity import errors
 
 
-def parse_cli_args():
+def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
@@ -50,7 +51,7 @@ def parse_cli_args():
     parser.add_argument(
         '-s', '--number-of-sims',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 100,
         help = (
             'The number of data sets to simulate with simcoevolity.'
@@ -59,7 +60,7 @@ def parse_cli_args():
     parser.add_argument(
         '-r', '--number-of-chains',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 2,
         help = (
             'The number of independent ecoevolity MCMC chains '
@@ -69,7 +70,7 @@ def parse_cli_args():
     parser.add_argument(
         '-p', '--number-of-procs',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 4,
         help = (
             'The number of parallel processes to use to simulate data sets '
@@ -136,11 +137,20 @@ def parse_cli_args():
         ),
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args
 
-def main_cli():
-    args = parse_cli_args()
+def remove_new_files(directory, files_before):
+    """
+    Remove the files in `directory` whose names are not in `files_before`.
+    """
+    for name in sorted(set(os.listdir(directory)) - set(files_before)):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) or os.path.islink(path):
+            os.remove(path)
+
+def main(argv = None):
+    args = parse_cli_args(argv)
 
     eco_exe_dir = os.path.abspath(
         pycoevolity.ecoevolity.get_ecoevolity_dir(
@@ -168,7 +178,7 @@ def main_cli():
         json_dir = os.path.abspath(os.path.dirname(json_path))
         results = pycoevolity.fileio.load_json(json_path)
         if seed in results["seeds"]:
-            raise Exception(
+            raise errors.SimulationStudyError(
                 f"Seed {seed} was already used; please use a different seed."
             )
         results["seeds"].append(seed)
@@ -193,7 +203,7 @@ def main_cli():
         )
         output_dir = json_dir
         if not os.path.isdir(sim_files_dir):
-            raise Exception(
+            raise errors.SimulationStudyError(
                 f"Unexpected results directory determined from json results "
                 f"file: {sim_files_dir}\n"
                 "Please don't move a 'simulation-data.json' file before appending "
@@ -201,7 +211,7 @@ def main_cli():
             )
     else:
         if (not args.sim_configs) or (not args.config_paths):
-            raise Exception(
+            raise errors.ArgumentError(
                 "Simulation and inference configs are required when not "
                 "appending to previous results."
             )
@@ -214,7 +224,7 @@ def main_cli():
         )
         json_path = os.path.join(output_dir, "simulation-data.json")
         if os.path.exists(json_path):
-            raise Exception(
+            raise errors.SimulationStudyError(
 f"""
 Simulation data file already exists: \'{json_path}\'
 If you want to append more simulations, please use the \'--append-to\' argument.
@@ -236,17 +246,17 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
         results["simulation_files_dir"] = os.path.relpath(sim_files_dir, json_dir)
 
     if not pycoevolity.fileio.file_names_are_unique(args.sim_configs):
-        raise Exception(
+        raise errors.SimulationStudyError(
             "Simulation config file names are not unique"
         )
     if not pycoevolity.fileio.file_names_are_unique(args.config_paths):
-        raise Exception(
+        raise errors.SimulationStudyError(
             "Inference config file names are not unique"
         )
     if not pycoevolity.ecoevolity_config.configs_share_comparisons(
         yaml_config_paths = set(args.sim_configs + args.config_paths),
     ):
-        raise Exception(
+        raise errors.EcoevolityConfigError(
             "All configs do not share the same comparisons"
         )
 
@@ -257,29 +267,36 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
     sys.stdout.write(
         f"Generating simulated datasets...\n"
     )
-    sim_results = pycoevolity.ecoevolity.prepare_simulations(
-        rng = rng,
-        sim_configs = sim_configs,
-        infer_configs = infer_configs,
-        output_dir = rel_sim_files_dir,
-        working_dir = json_dir,
-        eco_exe_dir = eco_exe_dir,
-        number_of_sims = args.number_of_sims,
-        number_of_procs = args.number_of_procs,
-        number_of_chains = args.number_of_chains,
-        singleton_sample_prob = None,
-        locus_size = None,
-        max_one_variable_site_per_locus = False,
-        charsets = False,
-        relax_constant_sites = False,
-        relax_missing_sites = False,
-        relax_triallelic_sites = False,
-        output_nexus = False,
-    )
-    if args.append_to:
-        append_results(results, sim_results)
-    else:
-        results["simulations"] = sim_results
+    files_before = set(os.listdir(sim_files_dir))
+    try:
+        sim_results = pycoevolity.ecoevolity.prepare_simulations(
+            rng = rng,
+            sim_configs = sim_configs,
+            infer_configs = infer_configs,
+            output_dir = rel_sim_files_dir,
+            working_dir = json_dir,
+            eco_exe_dir = eco_exe_dir,
+            number_of_sims = args.number_of_sims,
+            number_of_procs = args.number_of_procs,
+            number_of_chains = args.number_of_chains,
+            singleton_sample_prob = None,
+            locus_size = None,
+            max_one_variable_site_per_locus = False,
+            charsets = False,
+            relax_constant_sites = False,
+            relax_missing_sites = False,
+            relax_triallelic_sites = False,
+            output_nexus = False,
+        )
+        if args.append_to:
+            pycoevolity.ecoevolity.append_results(results, sim_results)
+        else:
+            results["simulations"] = sim_results
+    except BaseException:
+        # Remove the files this run wrote, leaving the simulation files (and
+        # JSON file) as they were
+        remove_new_files(sim_files_dir, files_before)
+        raise
     pycoevolity.fileio.write_json(results, json_path, indent = 4)
     sys.stdout.write(
         f"Simulation data written to '{json_path}'\n"
@@ -287,4 +304,4 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
     )
 
 if __name__ == "__main__":
-    main_cli()
+    main()

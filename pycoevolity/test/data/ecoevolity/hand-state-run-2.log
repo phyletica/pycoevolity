@@ -1,0 +1,6 @@
+generation	ln_likelihood	ln_prior	number_of_events	concentration	time_prior_parameter_0	root_height_index_a1	ln_likelihood_a1	ln_prior_a1	root_height_a1	mutation_rate_a1	freq_1_a1	pop_size_a1	pop_size_a2	pop_size_root_a1	root_height_index_b1	ln_likelihood_b1	ln_prior_b1	root_height_b1	mutation_rate_b1	freq_1_b1	pop_size_b1	pop_size_b2	pop_size_root_b1
+0	-200.0	-5.0	1	9.0	0.2	0	-100.0	-2.0	0.5	1.0	0.5	9.0	1.0	3.0	0	-100.0	-2.0	0.5	1.0	0.5	1.0	1.0	1.0
+10	-105.0	-5.0	1	2.0	0.2	0	-52.5	-2.0	5.0	1.0	0.5	5.0	1.0	3.0	0	-52.5	-2.0	5.0	1.0	0.5	1.0	1.0	1.0
+20	-106.0	-5.0	2	3.0	0.2	0	-53.0	-2.0	6.0	1.0	0.5	6.0	1.0	3.0	1	-53.0	-2.0	60.0	1.0	0.5	1.0	1.0	1.0
+30	-107.0	-5.0	2	4.0	0.2	0	-53.5	-2.0	7.0	1.0	0.5	7.0	1.0	3.0	1	-53.5	-2.0	70.0	1.0	0.5	1.0	1.0	1.0
+40	-108.0	-5.0	1	5.0	0.2	0	-54.0	-2.0	8.0	1.0	0.5	8.0	1.0	5.0	0	-54.0	-2.0	8.0	1.0	0.5	2.0	2.0	2.0

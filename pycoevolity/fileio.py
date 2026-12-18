@@ -7,6 +7,7 @@ import shutil
 import gzip
 import errno
 import json
+import tempfile
 import yaml
 
 
@@ -28,8 +29,36 @@ def load_json(path):
         return json.load(in_stream)
 
 def write_json(data, path, indent = 4):
-    with open(path, "w") as out_stream:
-        json.dump(data, out_stream, indent = indent)
+    """
+    Write `data` to `path` in JSON format.
+
+    The data are written to a temporary file in the same directory that then
+    replaces `path`, so an interrupted write cannot leave a truncated file.
+    """
+    abs_path = os.path.abspath(path)
+    out_dir = os.path.dirname(abs_path)
+    fd, tmp_path = tempfile.mkstemp(
+        dir = out_dir,
+        prefix = f".{os.path.basename(abs_path)}-",
+        suffix = ".tmp",
+    )
+    try:
+        with os.fdopen(fd, "w") as out_stream:
+            json.dump(data, out_stream, indent = indent)
+        # mkstemp creates the file readable only by the user; use the
+        # permissions of the file being replaced, or the default ones
+        if os.path.exists(abs_path):
+            mode = os.stat(abs_path).st_mode & 0o7777
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, abs_path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
 
 def compress_file(path, compressed_path):
     with open(path, 'rb') as in_stream:

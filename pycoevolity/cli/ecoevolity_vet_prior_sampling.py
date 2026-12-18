@@ -12,22 +12,27 @@ import seaborn as sns
 
 import pycoevolity
 import pycoevolity.ecoevolity_config as eco_config
+from pycoevolity import errors
 from .ecoevolity_viz_sims import write_existing_path_warning
 
 
-def plot_cdf_comparison(
-    prior_settings,
-    posterior_samples,
-    numpy_rng,
-):
+def get_prior_distribution(prior_settings, numpy_rng, n = 100000):
+    """
+    Return a scipy distribution for a fixed prior, or `n` samples from a
+    hierarchical one.
+    """
     if eco_config.distribution_is_fixed(prior_settings):
-        prior_distribution = eco_config.get_fixed_distribution(prior_settings)
-    else:
-        prior_distribution = eco_config.sample_distribution(
-            numpy_rng = numpy_rng,
-            prior_settings = prior_settings,
-            n = 100000,
-        )
+        return eco_config.get_fixed_distribution(prior_settings)
+    return eco_config.sample_distribution(
+        numpy_rng = numpy_rng,
+        prior_settings = prior_settings,
+        n = n,
+    )
+
+def plot_cdf_comparison(
+    prior_distribution,
+    posterior_samples,
+):
     fig = matplotlib.figure.Figure()
     gs = fig.add_gridspec(
         nrows = 1, ncols = 1,
@@ -45,18 +50,9 @@ def plot_cdf_comparison(
     return fig, ax, empirical_line, model_line
 
 def plot_qq(
-    prior_settings,
+    prior_distribution,
     posterior_samples,
-    numpy_rng,
 ):
-    if eco_config.distribution_is_fixed(prior_settings):
-        prior_distribution = eco_config.get_fixed_distribution(prior_settings)
-    else:
-        prior_distribution = eco_config.sample_distribution(
-            numpy_rng = numpy_rng,
-            prior_settings = prior_settings,
-            n = 100000,
-        )
     fig = matplotlib.figure.Figure()
     gs = fig.add_gridspec(nrows = 1, ncols = 1,
             wspace = 0.0,
@@ -69,6 +65,17 @@ def plot_qq(
     )
     fig.tight_layout()
     return fig, ax, qline
+
+def write_unsupported_prior_warning(what, error, out_stream = None):
+    if out_stream is None:
+        out_stream = sys.stderr
+    out_stream.write(
+f"""
+WARNING: Could not get the prior distribution of {what}:
+    {error}
+Skipping plotting of {what}.
+"""
+    )
 
 def process_parameter(
     parameter_name,
@@ -94,29 +101,36 @@ Skipping plotting of '{parameter_name}'.
 """
             )
     else:
-        plot_path = f"{output_prefix}prior-cdf-comparison-{parameter_name}.{plot_ext}"
-        if (not force) and os.path.exists(plot_path):
-            write_existing_path_warning(plot_path, sys.stderr)
+        cdf_plot_path = f"{output_prefix}prior-cdf-comparison-{parameter_name}.{plot_ext}"
+        qq_plot_path = f"{output_prefix}prior-qq-plot-{parameter_name}.{plot_ext}"
+        if (not force) and os.path.exists(cdf_plot_path):
+            write_existing_path_warning(cdf_plot_path, sys.stderr)
             return
         if label is None:
             label = parameter_name
+        # Sample the prior (if needed) once for both plots
+        try:
+            prior_distribution = get_prior_distribution(
+                prior_settings = parameter_settings["prior"],
+                numpy_rng = numpy_rng,
+            )
+        except errors.EcoevolityConfigError as e:
+            write_unsupported_prior_warning(f"'{parameter_name}'", e)
+            return
         fig, ax, eline, mline = plot_cdf_comparison(
-            prior_settings = parameter_settings["prior"],
+            prior_distribution = prior_distribution,
             posterior_samples = posterior_samples,
-            numpy_rng = numpy_rng,
         )
         ax.set(xlabel = f"{label}")
-        fig.savefig(plot_path, bbox_inches = "tight")
+        fig.savefig(cdf_plot_path, bbox_inches = "tight")
         plt.close(fig)
     
-        plot_path = f"{output_prefix}prior-qq-plot-{parameter_name}.{plot_ext}"
         fig, ax, qline = plot_qq(
-            prior_settings = parameter_settings["prior"],
+            prior_distribution = prior_distribution,
             posterior_samples = posterior_samples,
-            numpy_rng = numpy_rng,
         )
         ax.set(title = f"{label}")
-        fig.savefig(plot_path, bbox_inches = "tight")
+        fig.savefig(qq_plot_path, bbox_inches = "tight")
         plt.close(fig)
 
 def process_event_model_prior(
@@ -128,7 +142,6 @@ def process_event_model_prior(
     force = False,
     plot_ext = "svg",
 ):
-    assert len(settings) == 1
     model_prior_name = list(settings.keys())[0]
     if model_prior_name == "fixed":
         return
@@ -136,24 +149,22 @@ def process_event_model_prior(
     if (not force) and os.path.exists(plot_path):
         write_existing_path_warning(plot_path, sys.stderr)
         return
-    elif model_prior_name == "pitman_yor_process":
+    elif model_prior_name in ("pitman_yor_process", "dirichlet_process"):
         model_prior_parameters = settings[model_prior_name][
                 "parameters"]
-        prior_nevent_samples = eco_config.sample_hyper_pitman_yor_distribution(
-            numpy_rng = numpy_rng,
-            prior_parameters = model_prior_parameters,
-            number_of_elements = number_of_comparisons,
-            n = 100000,
-        )
-    elif model_prior_name == "dirichlet_process":
-        model_prior_parameters = settings[model_prior_name][
-                "parameters"]
-        prior_nevent_samples = eco_config.sample_hyper_dirichlet_distribution(
-            numpy_rng = numpy_rng,
-            prior_parameters = model_prior_parameters,
-            number_of_elements = number_of_comparisons,
-            n = 100000,
-        )
+        sampler = eco_config.sample_hyper_dirichlet_distribution
+        if model_prior_name == "pitman_yor_process":
+            sampler = eco_config.sample_hyper_pitman_yor_distribution
+        try:
+            prior_nevent_samples = sampler(
+                numpy_rng = numpy_rng,
+                prior_parameters = model_prior_parameters,
+                number_of_elements = number_of_comparisons,
+                n = 100000,
+            )
+        except errors.EcoevolityConfigError as e:
+            write_unsupported_prior_warning("the number of events", e)
+            return
     else:
         sys.stderr.write(
 f"""
@@ -179,7 +190,7 @@ Skipping plotting of the number of events.
     fig.savefig(plot_path, bbox_inches = "tight")
     plt.close(fig)
 
-def parse_cli_args():
+def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -208,7 +219,7 @@ def parse_cli_args():
     parser.add_argument(
         '-r', '--number-of-runs',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 10,
         help = (
             'The number of independent runs for sampling from the '
@@ -222,7 +233,7 @@ def parse_cli_args():
     parser.add_argument(
         '-p', '--number-of-procs',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 4,
         help = (
             'The number of parallel processes to use to run the '
@@ -353,7 +364,7 @@ def parse_cli_args():
             'for more info.'
         ),
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 def check_for_existing_outputs(output_prefix, file_ext):
     output_pattern = f"{output_prefix}prior-*.{file_ext}"
@@ -369,8 +380,8 @@ def check_for_existing_outputs(output_prefix, file_ext):
         sys.stderr.write(msg)
         sys.exit(1)
 
-def main_cli():
-    args = parse_cli_args()
+def main(argv = None):
+    args = parse_cli_args(argv)
 
     sns.set_theme(
         context = args.context,
@@ -447,7 +458,11 @@ def main_cli():
     number_of_comparisons = len(config.get("comparisons"))
 
     model_prior_settings = config.get("event_model_prior")
-    assert len(model_prior_settings) == 1
+    if (not model_prior_settings) or (len(model_prior_settings) != 1):
+        raise errors.EcoevolityConfigError(
+            "Expecting one 'event_model_prior' in the config, but found: "
+            f"{model_prior_settings}"
+        )
 
     sys.stdout.write(
         "Plotting the number of events...\n"
@@ -485,7 +500,11 @@ def main_cli():
             )
 
     event_time_prior = config["event_time_prior"]
-    assert len(event_time_prior) == 1
+    if len(event_time_prior) != 1:
+        raise errors.EcoevolityConfigError(
+            "Expecting one 'event_time_prior' distribution in the config, but "
+            f"found: {event_time_prior}"
+        )
     event_time_prior_name = list(event_time_prior.keys())[0]
 
     sys.stdout.write(
@@ -551,19 +570,16 @@ def main_cli():
         "Plotting the population sizes...\n"
     )
 
-    global_comp_settings = config.get("global_comparison_settings", {})
-
-    comps_to_plot = config["comparisons"]
+    comp_indices_to_plot = list(range(len(config["comparisons"])))
     if args.sparse_pop_size_plotting:
-        comps_to_plot = [
-            config["comparisons"][0],
-            config["comparisons"][-1],
-        ]
+        comp_indices_to_plot = sorted(set((
+            comp_indices_to_plot[0],
+            comp_indices_to_plot[-1],
+        )))
 
     # Handle leaf population size parameters
-    for comp_idx, comp in enumerate(comps_to_plot):
-        comp_settings = global_comp_settings
-        comp_settings.update(comp["comparison"])
+    for comp_idx in comp_indices_to_plot:
+        comp_settings = eco_config.get_comparison_settings(config, comp_idx)
         # It's only worth processing the parameter if we have prior settings
         # for it. We don't want to try and guess what the defaults are for
         # ecoevolity
@@ -582,16 +598,16 @@ def main_cli():
                 plot_ext = args.plot_ext,
             )
     # Handle root population size parameters
-    for comp_idx, comp in enumerate(comps_to_plot):
-        comp_settings = global_comp_settings
-        comp_settings.update(comp["comparison"])
-        comp_equal_pop_sizes = comp_settings["equal_population_sizes"]
+    for comp_idx in comp_indices_to_plot:
+        comp_settings = eco_config.get_comparison_settings(config, comp_idx)
+        # ecoevolity's default is false
+        comp_equal_pop_sizes = comp_settings.get("equal_population_sizes", False)
         root_pop_size_key = f"pop_size_root_{posterior_sample.height_labels[comp_idx]}"
         if comp_equal_pop_sizes:
             # No need to plot this root pop size, because it's identical to the
             # leaf pop size plotted above. However, we will verify that the
             # values are identical
-            leaf_pop_size_key = f"pop_size_{posterior_sample.height_labels[comp_idx]}"
+            leaf_pop_size_key = f"pop_size_{posterior_sample.tip_labels[comp_idx][0]}"
             leaf_sizes = posterior_sample.parameter_samples[leaf_pop_size_key]
             root_sizes = posterior_sample.parameter_samples[root_pop_size_key]
             assert len(leaf_sizes) == len(root_sizes)
@@ -608,7 +624,7 @@ from Sample {sample_idx + 1} are not equal:
     Leaf size: {leaf_sizes[sample_idx]}
 """
                     )
-                    raise Exception(msg)
+                    raise errors.EcoevolityRunError(msg)
         else:
             # Process unconstrained root pop size if we have prior settings for it
             if ("parameters" in comp_settings) and (
@@ -639,4 +655,4 @@ from Sample {sample_idx + 1} are not equal:
                 )
 
 if __name__ == "__main__":
-    main_cli()
+    main()

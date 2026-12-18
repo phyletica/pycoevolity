@@ -15,6 +15,7 @@ def parse_config_label_order_arg(arg, sep):
     return tuple(labels)
 
 def parse_cli_args(
+    argv = None,
     col_title_template_default = "{col_name}",
     row_title_template_default = "{row_name}",
 ):
@@ -310,8 +311,12 @@ def parse_cli_args(
             'seaborn.FacetGrid.set_titles method.'
         ),
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args
+
+def save_grid(grid, plot_path):
+    grid.savefig(plot_path)
+    plt.close(grid.figure)
 
 def write_existing_path_warning(path, out_stream = sys.stderr):
     out_stream.write(
@@ -329,10 +334,11 @@ def parse_parameter_yaml(path):
             ret[key][sub_key] = d[key].get(sub_key, None)
     return ret
 
-def main_cli():
+def main(argv = None):
     col_title_template_default = "{col_name}"
     row_title_template_default = "{row_name}"
     args = parse_cli_args(
+        argv = argv,
         col_title_template_default = col_title_template_default,
         row_title_template_default = row_title_template_default,
     )
@@ -416,7 +422,7 @@ def main_cli():
             col_title_template = col_title_template,
             row_title_template = row_title_template,
         )
-        grid.savefig(plot_path)
+        save_grid(grid, plot_path)
 
     ##################################################################
     # Plot number of events error scatter
@@ -452,7 +458,7 @@ def main_cli():
             "True number of events",
             "Number of events error",
         )
-        grid.savefig(plot_path)
+        save_grid(grid, plot_path)
 
     ##################################################################
     # Violin plots of model performance
@@ -497,7 +503,7 @@ def main_cli():
 
     plot_label_template = row_title_template.replace("row_name", "col_name")
     if row_title_template == row_title_template_default:
-        plot_label_template = "True model: {col_name}",
+        plot_label_template = "True model: {col_name}"
     for stat_key, plotting_args in violin_plot_stats.items():
         plot_path = plotting_args['plot_path']
         stat_label = plotting_args['label']
@@ -522,7 +528,7 @@ def main_cli():
                 violin_kwargs = {},
                 spaghetti_kwargs = {},
             )
-            grid.savefig(plot_path)
+            save_grid(grid, plot_path)
 
     ##################################################################
     # Parameter scatter plots
@@ -606,7 +612,7 @@ def main_cli():
                 row_title_template = row_title_template,
             )
             if grid:
-                grid.savefig(plot_path)
+                save_grid(grid, plot_path)
 
         plot_path = f"{plot_prefix}{param_key}-error-scatter-grid.{args.plot_ext}"
         if (not args.force) and os.path.exists(plot_path):
@@ -630,7 +636,7 @@ def main_cli():
                 stat_label = stat_label,
                 annot_stats_position = (0.02, 0.98),
                 cred_percent = cred_interval_percent,
-                height = 4.5,
+                height = args.plot_height,
                 scatter_kwargs = {},
                 annot_true_vals_kwargs = {},
                 annot_stats_kwargs = {},
@@ -644,8 +650,8 @@ def main_cli():
                     label_list.append("error")
                     ylabel = " ".join(label_list)
                     grid.set_ylabels(ylabel)
-                grid.savefig(plot_path)
+                save_grid(grid, plot_path)
 
 
 if __name__ == "__main__":
-    main_cli()
+    main()

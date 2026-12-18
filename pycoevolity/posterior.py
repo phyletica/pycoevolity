@@ -600,7 +600,7 @@ class PosteriorSample(object):
         for h in self.header:
             if h.startswith(size_prefix):
                 if h.startswith(root_size_prefix):
-                    assert ((len(current_labels) > 0) or (
+                    assert ((len(current_labels) > 0) and (
                             len(current_labels) < 3))
                     assert h[len(root_size_prefix):] == current_labels[0]
                     labels.append(tuple(current_labels))

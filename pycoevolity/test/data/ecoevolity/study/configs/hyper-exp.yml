@@ -1,0 +1,65 @@
+---
+# Simulation and inference config: the mean of the exponential prior on
+# event times is estimated (a hyperprior).
+event_model_prior:
+    dirichlet_process:
+        parameters:
+            concentration:
+                value: 1.5
+                estimate: true
+                prior:
+                    gamma_distribution:
+                        shape: 4.0
+                        scale: 0.5
+
+event_time_prior:
+    exponential_distribution:
+        mean:
+            value: 0.02
+            estimate: true
+            prior:
+                exponential_distribution:
+                    mean: 0.02
+
+operator_settings:
+    auto_optimize: true
+    auto_optimize_delay: 100
+    operators:
+        TimePriorParameterScaler-0:
+            parameter_name: mean
+            weight: 3
+
+mcmc_settings:
+    chain_length: 2000
+    sample_frequency: 20
+
+global_comparison_settings:
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: "-"
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10.0
+                    mean: 0.005
+        freq_1:
+            value: 0.5
+            estimate: false
+        mutation_rate:
+            value: 1.0
+            estimate: false
+
+comparisons:
+- comparison:
+    path: "../data/comp1.yml"
+- comparison:
+    path: "../data/comp2.yml"
+- comparison:
+    path: "../data/comp3.yml"
