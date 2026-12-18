@@ -4,14 +4,21 @@ import os
 import sys
 import math
 import re
+import signal
+import contextlib
+import concurrent.futures
 import subprocess
 import multiprocessing
 import operator
 import glob
+import logging
 import pandas as pd
 
 import pycoevolity
 import pycoevolity.ecoevolity_config as eco_config
+from pycoevolity import errors
+
+_LOG = logging.getLogger(__name__)
 
 
 def get_ecoevolity_dir(dir_to_check = None):
@@ -19,6 +26,135 @@ def get_ecoevolity_dir(dir_to_check = None):
         exe_name = "ecoevolity",
         dir_to_check = dir_to_check,
     )
+
+def _ignore_signal(signum, frame):
+    pass
+
+def _terminate_pool_worker(signum, frame):
+    pycoevolity.interop.kill_running_processes()
+    os._exit(128 + signum)
+
+def _init_pool_worker():
+    """
+    Initialize the signal handling of a worker of a multiprocessing pool
+    (used for CPU-bound tasks; tasks that run ecoevolity's programs use
+    `run_in_threads`):
+
+    -   SIGINT (e.g., Ctrl-C sent to the process group) is ignored by the
+        worker, so it cannot die (from KeyboardInterrupt) while holding a
+        lock of the pool's queues, which would hang the parent's
+        `Pool.terminate`; the parent handles Ctrl-C and terminates the pool.
+    -   SIGTERM (which `Pool.terminate` sends to its workers) exits the
+        worker immediately (after killing any processes it started with
+        `pycoevolity.interop.run_cmd`).
+    """
+    signal.signal(signal.SIGINT, _ignore_signal)
+    signal.signal(signal.SIGTERM, _terminate_pool_worker)
+
+@contextlib.contextmanager
+def _get_pool(number_of_procs):
+    """
+    Context manager for a multiprocessing pool whose workers are initialized
+    with `_init_pool_worker`. If the block finishes, the workers are allowed
+    to exit normally (close and join); if it raises (including
+    KeyboardInterrupt and SystemExit), the pool is terminated.
+    """
+    pool = multiprocessing.Pool(
+        number_of_procs,
+        initializer = _init_pool_worker,
+    )
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+def _stop_threads(executor, futures):
+    """
+    Cancel the tasks that have not started, and kill the processes started
+    (with `pycoevolity.interop.run_cmd`) by the running ones, until all the
+    tasks are done.
+    """
+    for f in futures:
+        f.cancel()
+    while True:
+        pycoevolity.interop.kill_running_processes()
+        done, not_done = concurrent.futures.wait(futures, timeout = 0.1)
+        if not not_done:
+            break
+    executor.shutdown(wait = True)
+
+def run_in_threads(
+    func,
+    task_kwargs,
+    number_of_threads,
+    label = "",
+    process_result = None,
+):
+    """
+    Call `func(**kwargs)` for each dict in `task_kwargs` using a pool of
+    `number_of_threads` threads; this is for tasks that spend their time
+    running other programs (e.g., ecoevolity) with
+    `pycoevolity.interop.run_cmd`.
+
+    `process_result` (if given) is called (in the calling thread) with the
+    return value of each task as it finishes. Returns the return values of
+    the tasks in the order of `task_kwargs`.
+
+    If a task raises, or this is interrupted (e.g., KeyboardInterrupt, or
+    SystemExit raised by a SIGTERM handler), the tasks that have not started
+    are cancelled, the programs that running tasks started are killed, and
+    `process_result` is called for the other tasks that finished before the
+    exception is re-raised.
+    """
+    task_kwargs = list(task_kwargs)
+    num_tasks = len(task_kwargs)
+    results = [None for _ in range(num_tasks)]
+    if num_tasks < 1:
+        return results
+    number_of_threads = max(min(number_of_threads, num_tasks), 1)
+    executor = concurrent.futures.ThreadPoolExecutor(
+        max_workers = number_of_threads)
+    futures = {}
+    processed = set()
+
+    def process(f):
+        processed.add(f)
+        ret = f.result()
+        results[futures[f]] = ret
+        if process_result:
+            process_result(ret)
+
+    try:
+        for i, kwargs in enumerate(task_kwargs):
+            futures[executor.submit(func, **kwargs)] = i
+        sys.stdout.write(
+            f"Loaded {num_tasks} {label} workers for {number_of_threads} processors\n"
+        )
+        reporting_freq = max(num_tasks // 10, 1)
+        count = 0
+        for f in concurrent.futures.as_completed(futures):
+            process(f)
+            count += 1
+            if (count < num_tasks) and (count % reporting_freq == 0):
+                sys.stdout.write(
+                    f"{count} of {num_tasks} {label} workers finished\n"
+                )
+        sys.stdout.write(
+            f"{count} of {num_tasks} {label} workers finished\n"
+        )
+    except BaseException:
+        _stop_threads(executor, list(futures))
+        for f in futures:
+            if ((not f in processed) and (not f.cancelled()) and
+                    (f.exception() is None)):
+                process(f)
+        raise
+    executor.shutdown(wait = True)
+    return results
 
 def parse_info_from_output(output_str):
     run_time_pattern = re.compile(
@@ -50,26 +186,37 @@ def parse_info_from_output(output_str):
         if m:
             run_time = int(m.group("run_time"))
     if num_comparisons is None:
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Could not find number of comparisons in this output:\n{output_str}\n"
         )
     if not num_var_sites:
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Could not find number of variable sites in this output:\n{output_str}\n"
         )
     if run_time is None:
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Could not find runtime in this output:\n{output_str}\n"
         )
     if num_comparisons != len(num_var_sites):
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Expected number of variable sites for {num_comparisons} pairs, "
             f"but found {len(num_var_sites)} in this output:\n{output_str}\n"
         )
     return run_time, num_var_sites
 
+_STATE_LOG_SUFFIX_PATTERN = re.compile(r"state-run-(?P<run>\d+)\.log$")
+
 def clean_up_ecoevolity_output(state_log_path):
-    operator_log_path = state_log_path.replace("state", "operator")
+    state_dir, state_file_name = os.path.split(state_log_path)
+    operator_file_name, n = _STATE_LOG_SUFFIX_PATTERN.subn(
+        r"operator-run-\g<run>.log",
+        state_file_name,
+    )
+    if n != 1:
+        raise errors.EcoevolityRunError(
+            f"Unexpected ecoevolity state log path: {state_log_path}"
+        )
+    operator_log_path = os.path.join(state_dir, operator_file_name)
     if os.path.exists(state_log_path):
         os.remove(state_log_path)
     if os.path.exists(operator_log_path):
@@ -100,7 +247,7 @@ def run_ecoevolity(
             )
         )
     if (not os.path.exists(out_dir)) or (not os.path.isdir(out_dir)):
-        raise Exception(
+        raise errors.PycoevolityError(
             f"Output directory is not an existing directory: {out_dir}"
         )
     eco_exe = "ecoevolity"
@@ -137,13 +284,15 @@ def run_ecoevolity(
         gz_state_log_path = f"{state_log_path}.gz"
 
     if os.path.exists(gz_state_log_path):
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Output log path already exists: '{gz_state_log_path}'\n"
         )
     
-    if compress_log_path and (os.path.exists(state_log_path)):
-        # We have the log path but not the gzipped log path, so we'll assume
-        # the prior analysis didn't finish and needs to be re-run
+    if compress_log_path:
+        # We do not have the gzipped log path, so any logs from a previous
+        # run with this seed are from a run that didn't finish (or wasn't
+        # recorded) and needs to be re-run; ecoevolity will not overwrite
+        # them
         clean_up_ecoevolity_output(state_log_path)
 
     result = None
@@ -159,28 +308,51 @@ def run_ecoevolity(
             # in `run_cmd`, but it doesn't hurt to double check
             result.check_returncode()
             break
+        # KeyboardInterrupt and SystemExit are not Exceptions, so they
+        # propagate (and subprocess.run kills the ecoevolity process).
         except Exception as e:
-            if (attempt_idx + 1) < max_num_attempts:
+            # Do not retry if ecoevolity was killed by a signal (e.g., it was
+            # interrupted), except SIGABRT, which ecoevolity raises itself
+            # when it hits an error
+            killed_by_signal = (
+                isinstance(e, subprocess.CalledProcessError) and
+                (e.returncode < 0) and
+                (e.returncode != -signal.SIGABRT)
+            )
+            if (not killed_by_signal) and ((attempt_idx + 1) < max_num_attempts):
                 sys.stderr.write(
                     f"Attempt {attempt_idx + 2} for command:\n\t{cmd}\n"
                 )
                 clean_up_ecoevolity_output(state_log_path)
                 continue
-            raise e
+            stdout = getattr(e, "stdout", None)
+            stderr = getattr(e, "stderr", None)
+            raise errors.EcoevolityRunError(
+                f"ecoevolity run failed ({e}); command:\n\t{cmd}\n"
+                f"stdout:\n{stdout}\n"
+                f"stderr:\n{stderr}\n"
+            ) from e
 
     run_time = None
     try:
         run_time, num_var_sites = parse_info_from_output(result.stdout)
-    except Exception as e:
-        raise Exception(
+    except errors.EcoevolityRunError as e:
+        raise errors.EcoevolityRunError(
             f"ERROR: could not parse stdout from ecoevolity run; "
             f"here is the run's stdout and stderr:\n"
             f"stdout:\n{result.stdout}\n"
             f"stderr:\n{result.stderr}\n"
-        )
+        ) from e
 
     if compress_log_path:
-        pycoevolity.fileio.compress_file(state_log_path, gz_state_log_path)
+        try:
+            pycoevolity.fileio.compress_file(state_log_path, gz_state_log_path)
+        except BaseException:
+            # Do not leave a partial compressed log, which would look like a
+            # finished run
+            if os.path.exists(gz_state_log_path):
+                os.remove(gz_state_log_path)
+            raise
         os.remove(state_log_path)
         state_log_path = gz_state_log_path
 
@@ -193,32 +365,52 @@ def get_comparison_map(
     simcoevolity_config_comparisons,
     inference_config_comparisons,
 ):
+    """
+    Return a dict mapping the index of each comparison of an inference config
+    to the index of the matching comparison of a config written by
+    simcoevolity.
+
+    simcoevolity names each simulated data file
+    '<prefix><basename of original file>', where the prefix ends with '-', so
+    a simulated comparison matches an inference comparison if the basename
+    of its path ends with '-<basename of inference comparison path>'.
+    """
     if len(simcoevolity_config_comparisons) != len(inference_config_comparisons):
-        raise Exception(
+        raise errors.EcoevolityConfigError(
             f"simcoevolity config ({len(simcoevolity_config_comparisons)}) "
             f"and inference config ({len(inference_config_comparisons)}) "
             f"have different number of comparisons."
         )
+    sim_names = [
+        os.path.basename(c["comparison"]["path"])
+            for c in simcoevolity_config_comparisons
+    ]
     to_simco_map = {}
+    to_infer_map = {}
     for i, i_comp in enumerate(inference_config_comparisons):
-        found = False
-        i_path = os.path.basename(i_comp["comparison"]["path"])
-        for j, s_comp in enumerate(simcoevolity_config_comparisons):
-            s_path = s_comp["comparison"]["path"]
-            if s_path.endswith(i_path):
-                if found is True:
-                    raise Exception(
-                        f"Multiple comparisons' paths in the simcoevolity "
-                        f"match path in inference config ({i_path})."
-                    )
-                found = True
-                assert not i in to_simco_map
-                to_simco_map[i] = j
-        if not found:
-            raise Exception(
-                f"Comparison path {i_path} in inference config does not match "
+        i_name = os.path.basename(i_comp["comparison"]["path"])
+        suffix = f"-{i_name}"
+        matches = [j for j, s_name in enumerate(sim_names)
+            if s_name.endswith(suffix)]
+        if not matches:
+            raise errors.EcoevolityConfigError(
+                f"Comparison path {i_name} in inference config does not match "
                 f"any comparison paths in the simcoevolity config."
             )
+        if len(matches) > 1:
+            raise errors.EcoevolityConfigError(
+                f"Multiple comparisons' paths in the simcoevolity config "
+                f"match path in inference config ({i_name})."
+            )
+        j = matches[0]
+        if j in to_infer_map:
+            raise errors.EcoevolityConfigError(
+                f"Comparisons {to_infer_map[j]} and {i} of the inference config "
+                f"both match comparison {j} ({sim_names[j]}) of the "
+                f"simcoevolity config."
+            )
+        to_infer_map[j] = i
+        to_simco_map[i] = j
     return to_simco_map
 
 def create_sim_configs(sim_config_path, inference_config_paths):
@@ -274,7 +466,7 @@ def run_simcoevolity(
             )
         )
     if (not os.path.exists(out_dir)) or (not os.path.isdir(out_dir)):
-        raise Exception(
+        raise errors.PycoevolityError(
             f"Output directory is not an existing directory: {out_dir}"
         )
 
@@ -316,13 +508,13 @@ def run_simcoevolity(
     sim_model_out_path = f"{full_prefix}simcoevolity-model-used-for-sims.yml"
 
     if os.path.exists(sim_model_out_path):
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Output path already exists: '{sim_model_out_path}'\n"
         )
 
     result = pycoevolity.interop.run_cmd(cmd, cwd = working_dir)
     if result.returncode != 0:
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"ERROR: simcoevolity run returned non-zero exit code "
             f"'{result.returncode}'; here is the stderr:\n"
             f"{result.stderr}\n"
@@ -332,7 +524,11 @@ def run_simcoevolity(
     true_val_paths = glob.glob(
         f"{full_prefix}simcoevolity-sim-[0-9]*-true-values.txt"
     )
-    assert len(true_val_paths) == number_of_replicates
+    if len(true_val_paths) != number_of_replicates:
+        raise errors.EcoevolityRunError(
+            f"Expected {number_of_replicates} true-values files from "
+            f"simcoevolity, but found {len(true_val_paths)}"
+        )
     sim_numbers = sorted([p.split("-")[-3] for p in true_val_paths])
     
     if working_dir:
@@ -348,14 +544,18 @@ def run_simcoevolity(
     true_conf_paths = []
     for sim_num in sim_numbers:
         true_val_path = f"{full_prefix}simcoevolity-sim-{sim_num}-true-values.txt"
-        assert os.path.isfile(true_val_path)
+        if not os.path.isfile(true_val_path):
+            raise errors.EcoevolityRunError(
+                f"Missing simcoevolity output file: {true_val_path}")
         if compress_true_values_paths:
             gz_path = f"{true_val_path}.gz"
             pycoevolity.fileio.compress_file(true_val_path, gz_path)
             os.remove(true_val_path)
             true_val_path = gz_path
         conf_path = f"{full_prefix}simcoevolity-sim-{sim_num}-config.yml"
-        assert os.path.isfile(conf_path)
+        if not os.path.isfile(conf_path):
+            raise errors.EcoevolityRunError(
+                f"Missing simcoevolity output file: {conf_path}")
         config_paths.append(conf_path)
         sim_infer_config_paths = create_sim_configs(
             sim_config_path = conf_path,
@@ -390,49 +590,35 @@ def collect_prior_samples(
     eco_exe_dir = None,
     timeout = 300,
     max_num_attempts = 2,
+    relax_constant_sites = False,
+    relax_missing_sites = False,
+    relax_triallelic_sites = False,
 ):
     seeds = tuple(seeds)
-    if len(seeds) < number_of_procs:
-        number_of_procs = len(seeds)
-    log_paths = []
-    with multiprocessing.Pool(number_of_procs) as pool:
-        workers = [
-            pool.apply_async(
-                run_ecoevolity,
-                args = (
-                    config_path,
-                    seed,
-                    output_dir,
-                    working_dir,
-                    eco_exe_dir,
-                    True,   # ignore_data
-                    False,  # relax_constant_sites
-                    False,  # relax_missing_sites
-                    False,  # relax_triallelic_sites
-                    timeout,
-                    max_num_attempts,
-                    False,  # compress_log_path
-                    [],     # extra returns
-                )
-            )
-            for seed in seeds
-        ]
-        num_workers = len(workers)
-        sys.stdout.write(
-            f"Loaded {num_workers} ecoevolity workers for {number_of_procs} processors\n"
-        )
-        reporting_freq = max(num_workers // 10, 1)
-        count = 0
-        for run_time, num_var_sites, state_log_path in (w.get() for w in workers):
-            log_paths.append(state_log_path)
-            count += 1
-            if (count < num_workers) and (count % reporting_freq == 0):
-                sys.stdout.write(
-                    f"{count} of {num_workers} ecoevolity workers finished\n"
-                )
-        sys.stdout.write(
-            f"{count} of {num_workers} ecoevolity workers finished\n"
-        )
+    task_kwargs = [
+        dict(
+            config_path = config_path,
+            seed = seed,
+            output_dir = output_dir,
+            working_dir = working_dir,
+            eco_exe_dir = eco_exe_dir,
+            ignore_data = True,
+            relax_constant_sites = relax_constant_sites,
+            relax_missing_sites = relax_missing_sites,
+            relax_triallelic_sites = relax_triallelic_sites,
+            timeout = timeout,
+            max_num_attempts = max_num_attempts,
+            compress_log_path = False,
+        ) for seed in seeds
+    ]
+    results = run_in_threads(
+        func = run_ecoevolity,
+        task_kwargs = task_kwargs,
+        number_of_threads = number_of_procs,
+        label = "ecoevolity",
+    )
+    log_paths = [state_log_path
+        for run_time, num_var_sites, state_log_path in results]
     return log_paths
 
 def run_sumcoevolity(
@@ -456,7 +642,7 @@ def run_sumcoevolity(
             )
         )
     if (not os.path.exists(abs_out_dir)) or (not os.path.isdir(abs_out_dir)):
-        raise Exception(
+        raise errors.PycoevolityError(
             f"Output directory is not an existing directory: {abs_out_dir}"
         )
 
@@ -475,43 +661,51 @@ def run_sumcoevolity(
     nevents_results_path = f"{prefix}sumcoevolity-results-nevents.txt"
     model_results_path = f"{prefix}sumcoevolity-results-model.txt"
 
-    input_log_paths = []
-    for log_path in input_state_log_paths:
-        abs_log_path = log_path
-        if working_dir:
-            abs_log_path = os.path.abspath(
-                os.path.join(
-                    working_dir,
-                    log_path,
-                )
-            )
-        if abs_log_path.endswith(".gz"):
-            decomp_path = abs_log_path[:-3]
-            pycoevolity.fileio.decompress_file(abs_log_path, decomp_path)
-            input_log_paths.append(decomp_path)
-        else:
-            input_log_paths.append(abs_log_path)
-
-    cmd = [
-        eco_exe,
-        f"--seed={seed}",
-        f"--prefix={prefix}",
-        f"--config={config_path}",
-        f"--number-of-samples={num_prior_draws}",
-        f"--burnin={burnin}",
-        *input_log_paths,
-    ]
-
     if os.path.exists(nevents_results_path):
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Output results path already exists: '{nevents_results_path}'\n"
         )
     if os.path.exists(model_results_path):
-        raise Exception(
+        raise errors.EcoevolityRunError(
             f"Output results path already exists: '{model_results_path}'\n"
         )
 
-    result = pycoevolity.interop.run_cmd(cmd, cwd = working_dir)
+    input_log_paths = []
+    decompressed_paths = []
+    try:
+        for log_path in input_state_log_paths:
+            abs_log_path = log_path
+            if working_dir:
+                abs_log_path = os.path.abspath(
+                    os.path.join(
+                        working_dir,
+                        log_path,
+                    )
+                )
+            if abs_log_path.endswith(".gz"):
+                decomp_path = abs_log_path[:-3]
+                decompressed_paths.append(decomp_path)
+                pycoevolity.fileio.decompress_file(abs_log_path, decomp_path)
+                input_log_paths.append(decomp_path)
+            else:
+                input_log_paths.append(abs_log_path)
+
+        cmd = [
+            eco_exe,
+            f"--seed={seed}",
+            f"--prefix={prefix}",
+            f"--config={config_path}",
+            f"--number-of-samples={num_prior_draws}",
+            f"--burnin={burnin}",
+            *input_log_paths,
+        ]
+
+        result = pycoevolity.interop.run_cmd(cmd, cwd = working_dir)
+    finally:
+        # Remove the decompressed copies of the logs
+        for p in decompressed_paths:
+            if os.path.exists(p):
+                os.remove(p)
 
     if compress_results:
         gz_nevents_results_path = f"{nevents_results_path}.gz"
@@ -557,54 +751,62 @@ def prepare_simulations(
     num_sims_args = [num_sims_per_proc for _ in range(number_of_procs)]
     num_sims_args[-1] += remainder_sims
 
-    workers = []
+    sim_out_dir = output_dir
+    if working_dir:
+        sim_out_dir = os.path.join(working_dir, output_dir)
+
+    def sim_seed_is_used(seed, used_seeds):
+        if seed in used_seeds:
+            return True
+        # Output of simcoevolity with this seed from a previous run
+        return os.path.exists(os.path.join(sim_out_dir,
+            f"seed-{seed}-simcoevolity-model-used-for-sims.yml"))
+
+    task_kwargs = []
     results = {}
-    with multiprocessing.Pool(number_of_procs) as pool:
-        for sim_config in sim_configs:
-            results[sim_config] = {}
-            for num_reps in num_sims_args:
+    used_sim_seeds = set()
+    for sim_config in sim_configs:
+        results[sim_config] = {}
+        for num_reps in num_sims_args:
+            # simcoevolity's output files are named by seed, so each seed
+            # must be new; draw again in the (unlikely) event of a collision
+            seed = pycoevolity.rng_utils.get_safe_seed(rng)
+            while sim_seed_is_used(seed, used_sim_seeds):
                 seed = pycoevolity.rng_utils.get_safe_seed(rng)
-                results[sim_config][seed] = []
-                workers.append(
-                    pool.apply_async(
-                        run_simcoevolity,
-                        args = (
-                            sim_config,
-                            infer_configs,
-                            seed,
-                            output_dir,
-                            num_reps,
-                            working_dir,
-                            eco_exe_dir,
-                            singleton_sample_prob,
-                            locus_size,
-                            max_one_variable_site_per_locus,
-                            charsets,
-                            relax_constant_sites,
-                            relax_missing_sites,
-                            relax_triallelic_sites,
-                            output_nexus,
-                            True,  # compress_true_values_paths
-                            (sim_config, seed), # extra_returns
-                        )
-                    )
-                )
-        num_workers = len(workers)
-        sys.stdout.write(
-            f"Loaded {num_workers} simcoevolity workers for {number_of_procs} processors\n"
-        )
-        reporting_freq = max(num_workers // 10, 1)
-        count = 0
-        for run_time, true_val_config_paths, sim_config, seed in (w.get() for w in workers):
-            results[sim_config][seed].extend(true_val_config_paths)
-            count += 1
-            if (count < num_workers) and (count % reporting_freq == 0):
-                sys.stdout.write(
-                    f"{count} of {num_workers} simcoevolity workers finished\n"
-                )
-        sys.stdout.write(
-            f"{count} of {num_workers} simcoevolity workers finished\n"
-        )
+            used_sim_seeds.add(seed)
+            results[sim_config][seed] = []
+            task_kwargs.append(dict(
+                sim_config_path = sim_config,
+                infer_config_paths = infer_configs,
+                seed = seed,
+                output_dir = output_dir,
+                number_of_replicates = num_reps,
+                working_dir = working_dir,
+                eco_exe_dir = eco_exe_dir,
+                singleton_sample_prob = singleton_sample_prob,
+                locus_size = locus_size,
+                max_one_variable_site_per_locus = max_one_variable_site_per_locus,
+                charsets = charsets,
+                relax_constant_sites = relax_constant_sites,
+                relax_missing_sites = relax_missing_sites,
+                relax_triallelic_sites = relax_triallelic_sites,
+                output_nexus = output_nexus,
+                compress_true_values_paths = True,
+                extra_returns = (sim_config, seed),
+            ))
+
+    def record(ret):
+        run_time, true_val_config_paths, sim_config, seed = ret
+        results[sim_config][seed].extend(true_val_config_paths)
+
+    run_in_threads(
+        func = run_simcoevolity,
+        task_kwargs = task_kwargs,
+        number_of_threads = number_of_procs,
+        label = "simcoevolity",
+        process_result = record,
+    )
+
     ret = {}
     for sim_config in sim_configs:
         ret[sim_config] = {}
@@ -616,17 +818,24 @@ def prepare_simulations(
                 ret[sim_config][true_val_path]["numbers_of_variable_sites"] = None
                 for rep_inf_conf, orig_inf_conf in inf_config_paths:
                     assert not orig_inf_conf in ret[sim_config][true_val_path]["analyses"]
-                    ret[sim_config][true_val_path]["analyses"][orig_inf_conf] = {}
-                    ret[sim_config][true_val_path]["analyses"][orig_inf_conf]["replicate_inference_config"] = rep_inf_conf
-                    ret[sim_config][true_val_path]["analyses"][orig_inf_conf]["chains"] = {}
+                    analysis = {}
+                    ret[sim_config][true_val_path]["analyses"][orig_inf_conf] = analysis
+                    analysis["replicate_inference_config"] = rep_inf_conf
+                    analysis["chains"] = {}
                     for chain_idx in range(number_of_chains):
-                        seed = pycoevolity.rng_utils.get_safe_seed(rng)
-                        assert not seed in ret[sim_config][true_val_path]["analyses"][orig_inf_conf]["chains"]
-                        ret[sim_config][true_val_path]["analyses"][orig_inf_conf]["chains"][seed] = {
+                        # The chains' output files are named by seed, so
+                        # draw again in the (unlikely) event of a collision
+                        chain_seed = pycoevolity.rng_utils.get_safe_seed(rng)
+                        while chain_seed in analysis["chains"]:
+                            chain_seed = pycoevolity.rng_utils.get_safe_seed(rng)
+                        analysis["chains"][chain_seed] = {
                             "run_time" : None,
                             "state_log_path" : None,
                         }
-                    ret[sim_config][true_val_path]["analyses"][orig_inf_conf]["sumcoevolity"] = {
+                    # Not used (analyze-sims no longer runs sumcoevolity), but
+                    # kept so the files stay compatible (and the same seed
+                    # yields the same simulations and chain seeds)
+                    analysis["sumcoevolity"] = {
                         "seed" : pycoevolity.rng_utils.get_safe_seed(rng),
                         "nevents_summary_path" : None,
                         "model_summary_path" : None,
@@ -645,6 +854,20 @@ def run_analyses_on_sims(
     max_num_attempts = 3,
     output_dir = None,
 ):
+    """
+    Run the ecoevolity chains of `sim_data` that do not have a state log yet,
+    and record the run time, state log path, and numbers of variable sites
+    of each finished chain in `sim_data`.
+
+    The chains are run in `number_of_procs` threads (each runs an ecoevolity
+    process), and are recorded as they finish (in any order). If this is
+    interrupted (e.g., by KeyboardInterrupt, or SystemExit raised by a
+    SIGTERM handler) or a chain fails, the running ecoevolity processes are
+    killed, and the chains that finished are recorded in `sim_data` before
+    the exception propagates, so the caller can save them.
+
+    Returns the number of chains run.
+    """
     total_num_runs = 0
     out_dir = None
     for sim_config, rep_data in sim_data.items():
@@ -672,61 +895,59 @@ def run_analyses_on_sims(
     if not output_dir:
         output_dir = out_dir
 
-    count = 0
-    if total_num_runs > 0:
-        workers = []
-        with multiprocessing.Pool(number_of_procs) as pool:
-            for sim_config, rep_data in sim_data.items():
-                for true_vals_path, results_info in rep_data.items():
-                    for orig_inf_config, inf_data in results_info["analyses"].items():
-                        rep_inf_config = inf_data["replicate_inference_config"]
-                        for seed, chain_info in inf_data["chains"].items():
-                            if not chain_info["state_log_path"]:
-                                workers.append(
-                                    pool.apply_async(
-                                        run_ecoevolity,
-                                        args = (
-                                            rep_inf_config,
-                                            seed,
-                                            output_dir,
-                                            working_dir,
-                                            eco_exe_dir,
-                                            False,  # ignore_data
-                                            False,  # relax_constant_sites
-                                            False,  # relax_missing_sites
-                                            False,  # relax_triallelic_sites
-                                            timeout,
-                                            max_num_attempts,
-                                            True,   # compress_log_path
-                                            (sim_config, true_vals_path, orig_inf_config, seed), # extra_returns
-                                        )
-                                    )
-                                )
-            num_workers = len(workers)
-            assert num_workers == total_num_runs
-            sys.stdout.write(
-                f"Loaded {num_workers} ecoevolity workers for {number_of_procs} processors\n"
-            )
-            reporting_freq = max(num_workers // 10, 1)
-            num_var_sites = {}
-            for run_time, n_var_sites, state_log_path, sim_config, true_path, inf_config, seed in (w.get() for w in workers):
-                if sim_data[sim_config][true_path]["numbers_of_variable_sites"]:
-                    assert sim_data[sim_config][true_path]["numbers_of_variable_sites"] == n_var_sites
-                else:
-                    sim_data[sim_config][true_path]["numbers_of_variable_sites"] = n_var_sites
-                sim_data[sim_config][true_path]["analyses"][inf_config]["chains"][seed]["run_time"] = run_time
-                assert not sim_data[sim_config][true_path]["analyses"][inf_config]["chains"][seed]["state_log_path"]
-                sim_data[sim_config][true_path]["analyses"][inf_config]["chains"][seed]["state_log_path"] = state_log_path
-                count += 1
-                if (count < num_workers) and (count % reporting_freq == 0):
-                    sys.stdout.write(
-                        f"{count} of {num_workers} ecoevolity workers finished\n"
-                    )
-            sys.stdout.write(
-                f"{count} of {num_workers} ecoevolity workers finished\n"
-            )
-    assert count == total_num_runs
-    return count
+    def record(ret):
+        (run_time, n_var_sites, state_log_path,
+            sim_config, true_path, inf_config, seed) = ret
+        rep = sim_data[sim_config][true_path]
+        if rep["numbers_of_variable_sites"]:
+            if rep["numbers_of_variable_sites"] != n_var_sites:
+                raise errors.EcoevolityRunError(
+                    f"Numbers of variable sites ({n_var_sites}) from analysis "
+                    f"with seed {seed} of '{true_path}' do not match "
+                    f"those of other analyses "
+                    f"({rep['numbers_of_variable_sites']})"
+                )
+        else:
+            rep["numbers_of_variable_sites"] = n_var_sites
+        chain = rep["analyses"][inf_config]["chains"][seed]
+        assert not chain["state_log_path"]
+        chain["run_time"] = run_time
+        chain["state_log_path"] = state_log_path
+
+    task_kwargs = []
+    for sim_config, rep_data in sim_data.items():
+        for true_vals_path, results_info in rep_data.items():
+            for orig_inf_config, inf_data in results_info["analyses"].items():
+                rep_inf_config = inf_data["replicate_inference_config"]
+                for seed, chain_info in inf_data["chains"].items():
+                    if not chain_info["state_log_path"]:
+                        task_kwargs.append(dict(
+                            config_path = rep_inf_config,
+                            seed = seed,
+                            output_dir = output_dir,
+                            working_dir = working_dir,
+                            eco_exe_dir = eco_exe_dir,
+                            ignore_data = False,
+                            relax_constant_sites = relax_constant_sites,
+                            relax_missing_sites = relax_missing_sites,
+                            relax_triallelic_sites = relax_triallelic_sites,
+                            timeout = timeout,
+                            max_num_attempts = max_num_attempts,
+                            compress_log_path = True,
+                            extra_returns = (sim_config, true_vals_path,
+                                orig_inf_config, seed),
+                        ))
+    assert len(task_kwargs) == total_num_runs
+    if total_num_runs < 1:
+        return 0
+    run_in_threads(
+        func = run_ecoevolity,
+        task_kwargs = task_kwargs,
+        number_of_threads = number_of_procs,
+        label = "ecoevolity",
+        process_result = record,
+    )
+    return total_num_runs
 
 def add_sumcoevolity_to_results(
     sim_data,
@@ -753,60 +974,48 @@ def add_sumcoevolity_to_results(
     if not output_dir:
         output_dir = out_dir
 
-    count = 0
-    if total_num_runs > 0:
-        nchains = None
-        workers = []
-        with multiprocessing.Pool(number_of_procs) as pool:
-            for sim_config, rep_data in sim_data.items():
-                for true_vals_path, infer_info in rep_data.items():
-                    for config_path, results_info in infer_info["analyses"].items():
-                        if not results_info["sumcoevolity"]["nevents_summary_path"]:
-                            state_log_paths = [results_info["chains"][seed]["state_log_path"] for seed in results_info["chains"]]
-                            if nchains is None:
-                                nchains = len(state_log_paths)
-                            else:
-                                assert nchains == len(state_log_paths)
-                            seed = results_info["sumcoevolity"]["seed"]
-                            extra_returns = (sim_config, true_vals_path, config_path)
-                            workers.append(
-                                pool.apply_async(
-                                    run_sumcoevolity,
-                                    args = (
-                                        config_path,
-                                        state_log_paths,
-                                        seed,
-                                        output_dir,
-                                        num_prior_draws,
-                                        working_dir,
-                                        eco_exe_dir,
-                                        burnin,
-                                        True,  # compress_results
-                                        extra_returns,
-                                    )
-                                )
-                            )
-            num_workers = len(workers)
-            assert num_workers == total_num_runs
-            sys.stdout.write(
-                f"Loaded {num_workers} sumcoevolity workers for {number_of_procs} processors\n"
-            )
-            reporting_freq = max(num_workers // 10, 1)
-            for res, nevents_results_path, model_results_path, sim_config, true_vals_path, inf_config in (w.get() for w in workers):
-                assert true_vals_path in sim_data[sim_config]
-                assert inf_config in sim_data[sim_config][true_vals_path]["analyses"]
-                sim_data[sim_config][true_vals_path]["analyses"][inf_config]["sumcoevolity"]["nevents_summary_path"] = nevents_results_path
-                sim_data[sim_config][true_vals_path]["analyses"][inf_config]["sumcoevolity"]["model_summary_path"] = model_results_path
-                count += 1
-                if (count < num_workers) and (count % reporting_freq == 0):
-                    sys.stdout.write(
-                        f"{count} of {num_workers} sumcoevolity workers finished\n"
-                    )
-            sys.stdout.write(
-                f"{count} of {num_workers} sumcoevolity workers finished\n"
-            )
-    assert count == total_num_runs
-    return count
+    nchains = None
+    task_kwargs = []
+    for sim_config, rep_data in sim_data.items():
+        for true_vals_path, infer_info in rep_data.items():
+            for config_path, results_info in infer_info["analyses"].items():
+                if not results_info["sumcoevolity"]["nevents_summary_path"]:
+                    state_log_paths = [results_info["chains"][seed]["state_log_path"] for seed in results_info["chains"]]
+                    if nchains is None:
+                        nchains = len(state_log_paths)
+                    else:
+                        assert nchains == len(state_log_paths)
+                    task_kwargs.append(dict(
+                        config_path = config_path,
+                        input_state_log_paths = state_log_paths,
+                        seed = results_info["sumcoevolity"]["seed"],
+                        output_dir = output_dir,
+                        num_prior_draws = num_prior_draws,
+                        working_dir = working_dir,
+                        eco_exe_dir = eco_exe_dir,
+                        burnin = burnin,
+                        compress_results = True,
+                        extra_returns = (sim_config, true_vals_path, config_path),
+                    ))
+    assert len(task_kwargs) == total_num_runs
+
+    def record(ret):
+        (res, nevents_results_path, model_results_path,
+            sim_config, true_vals_path, inf_config) = ret
+        sumco = sim_data[sim_config][true_vals_path]["analyses"][inf_config]["sumcoevolity"]
+        sumco["nevents_summary_path"] = nevents_results_path
+        sumco["model_summary_path"] = model_results_path
+
+    if total_num_runs < 1:
+        return 0
+    run_in_threads(
+        func = run_sumcoevolity,
+        task_kwargs = task_kwargs,
+        number_of_threads = number_of_procs,
+        label = "sumcoevolity",
+        process_result = record,
+    )
+    return total_num_runs
 
 def get_result_path(rel_path, results_dir):
     return os.path.abspath(os.path.join(results_dir, rel_path))
@@ -817,8 +1026,12 @@ def parse_true_values(true_values_path):
         sep = "\t",
         header = None,
     )
-    for v in true_values.values():
-        assert len(v) == 1
+    for k, v in true_values.items():
+        if len(v) != 1:
+            raise errors.SimulationStudyError(
+                f"Expected one value of '{k}' in true values file "
+                f"'{true_values_path}', but found {len(v)}"
+            )
     return true_values
 
 def parse_sim_rep_results(
@@ -863,7 +1076,11 @@ def parse_sim_rep_results(
     interval_percent = int(interval_percent)
     p_str = str(interval_percent)
 
-    assert post_sample.number_of_samples % nchains == 0
+    if post_sample.number_of_samples % nchains != 0:
+        raise errors.SimulationStudyError(
+            f"The state logs ({', '.join(state_log_paths)}) do not have the "
+            "same number of samples"
+        )
     nsamples_per_chain = post_sample.number_of_samples // nchains
 
     if include_time_in_coal_units:
@@ -879,7 +1096,12 @@ def parse_sim_rep_results(
             true_values[coal_key] = [t_coal]
 
     if numbers_of_variable_sites:
-        assert len(numbers_of_variable_sites) == post_sample.number_of_comparisons
+        if len(numbers_of_variable_sites) != post_sample.number_of_comparisons:
+            raise errors.SimulationStudyError(
+                f"Expected numbers of variable sites for "
+                f"{post_sample.number_of_comparisons} comparisons, but found "
+                f"{len(numbers_of_variable_sites)}"
+            )
         for i, n_var_sites in enumerate(numbers_of_variable_sites):
             results[f"n_var_sites_{post_sample.height_labels[i]}"] = n_var_sites
     
@@ -894,6 +1116,7 @@ def parse_sim_rep_results(
     map_model_p = post_sample.get_model_probability(map_model)
     results["true_model"] = ",".join((str(i) for i in true_model))
     results["map_model"] = ",".join((str(i) for i in map_model))
+    results["number_of_map_models"] = len(map_models)
     results["true_model_cred_level"] = true_model_cred
     results["map_model_p"] = map_model_p
     results["true_model_p"] = true_model_p
@@ -916,8 +1139,8 @@ def parse_sim_rep_results(
         )
         map_model_distances = post_sample.get_map_model_ari_measures_from(true_model)
     else:
-        raise Exception(
-            "Invalid model_distance_stat arg: {model_distance_stat}"
+        raise errors.PycoevolityError(
+            f"Invalid model_distance_stat arg: {model_distance_stat}"
         )
     results["mean_model_distance"] = model_dist_summary["mean"]
     results["median_model_distance"] = model_dist_summary["median"]
@@ -948,15 +1171,19 @@ def parse_sim_rep_results(
     map_nevents_p = post_sample.get_number_of_events_probability(map_nevents)
     results["true_num_events"] = true_nevents
     results["map_num_events"] = map_nevents
+    results["number_of_map_num_events"] = len(map_numbers_of_events)
     results["true_num_events_cred_level"] = true_nevents_cred
     results["map_num_events_p"] = map_nevents_p
     results["true_num_events_p"] = true_nevents_p
+    # Credible set of the number of events: the most probable numbers of
+    # events whose cumulative probability reaches interval_percent
     nevents_cred_set = []
     cum_prob = 0.0
+    cred_prob = interval_percent / 100.0
     for n, p in post_sample.get_numbers_of_events():
         nevents_cred_set.append(n)
         cum_prob += p
-        if cum_prob > 0.95:
+        if cum_prob >= (cred_prob - 1e-9):
             break
     hpdi_lower_nevents = min(nevents_cred_set)
     hpdi_upper_nevents = max(nevents_cred_set)
@@ -1032,11 +1259,29 @@ def parse_sim_rep_results(
     results["sum_of_abs_mean_error_pop_size_root"] = sum_of_abs_mean_error_pop_size_root
     return results
 
+def _samples_vary(samples, abs_tol = 1e-10):
+    first = samples[0]
+    return any(
+        not math.isclose(x, first, rel_tol = 0.0, abs_tol = abs_tol)
+            for x in samples)
+
+def _samples_are_equal(samples1, samples2, abs_tol = 1e-10):
+    return all(
+        math.isclose(x, y, rel_tol = 0.0, abs_tol = abs_tol)
+            for x, y in zip(samples1, samples2))
+
 def get_free_parameter_labels(
     analyses_dict,
     results_dir,
     include_time_in_coal_units = True,
 ):
+    """
+    Return the set of labels of the parameters that vary in the state logs
+    of the analyses: event times, population sizes that are neither fixed nor
+    constrained to equal the ancestral size, other parameters that vary,
+    and the total log-likelihood (as a diagnostic). Per-comparison
+    log-likelihoods, models, and numbers of events are excluded.
+    """
     parameters = set()
     time_parameters = None
     for analysis_config, analysis_results in analyses_dict.items():
@@ -1054,7 +1299,7 @@ def get_free_parameter_labels(
             parameters.update(time_params)
         else:
             if time_params != time_parameters:
-                raise Exception(
+                raise errors.SimulationStudyError(
                     "Time (root_height) parameters do not match among analysis "
                     "outputs from different configs."
                 )
@@ -1063,40 +1308,34 @@ def get_free_parameter_labels(
             comp_label = post_sample.height_labels[comp_idx]
             tip_pop_size_keys = [f"pop_size_{l}" for l in tip_labels]
             anc_pop_size_key = f"pop_size_root_{comp_label}"
-            tip_pop_sizes_last = [post_sample.parameter_samples[k][-1] for k in tip_pop_size_keys]
-            anc_pop_size_last = post_sample.parameter_samples[anc_pop_size_key][-1]
-            anc_pop_size_first = post_sample.parameter_samples[anc_pop_size_key][0]
-            pop_sizes_constrained = math.isclose(
-                anc_pop_size_last - tip_pop_sizes_last[0], 0.0, abs_tol=1e-10)
-            anc_pop_size_fixed = math.isclose(
-                anc_pop_size_last - anc_pop_size_first, 0.0, abs_tol=1e-10)
-            if not anc_pop_size_fixed:
+            anc_sizes = post_sample.parameter_samples[anc_pop_size_key]
+            # Descendant sizes constrained to equal the ancestral size (e.g.,
+            # equal_population_sizes) are not free parameters
+            pop_sizes_constrained = all(
+                _samples_are_equal(
+                    post_sample.parameter_samples[k], anc_sizes)
+                    for k in tip_pop_size_keys)
+            if _samples_vary(anc_sizes):
                 parameters.add(anc_pop_size_key)
             if not pop_sizes_constrained:
-                tip_pop_sizes_first = [post_sample.parameter_samples[k][0] for k in tip_pop_size_keys]
-                tip_size_0_fixed = math.isclose(
-                    tip_pop_sizes_last[0] - tip_pop_sizes_first[0], 0.0, abs_tol=1e-10)
-                tip_size_1_fixed = math.isclose(
-                    tip_pop_sizes_last[1] - tip_pop_sizes_first[1], 0.0, abs_tol=1e-10)
-                if not tip_size_0_fixed:
-                    parameters.add(tip_pop_size_keys[0])
-                if not tip_size_1_fixed:
-                    parameters.add(tip_pop_size_keys[1])
+                for k in tip_pop_size_keys:
+                    if _samples_vary(post_sample.parameter_samples[k]):
+                        parameters.add(k)
 
         for param in post_sample.parameter_samples.keys():
             if (
                 param.startswith("root_height_")
                 or param.startswith("pop_size_")
+                or param.startswith("ln_likelihood_")
+                # Models (model, div_model, demog_model) and numbers of
+                # events are summarized separately
                 or (param == "model")
-                or (param == "number_of_events")
+                or param.endswith("_model")
+                or param.startswith("number_of_")
             ):
                 continue
             if not param in parameters:
-                first_val = post_sample.parameter_samples[param][0]
-                last_val = post_sample.parameter_samples[param][-1]
-                param_fixed = math.isclose(
-                    first_val - last_val, 0.0, abs_tol = 1e-10)
-                if not param_fixed:
+                if _samples_vary(post_sample.parameter_samples[param]):
                     parameters.add(param)
     return parameters
 
@@ -1107,7 +1346,7 @@ def parse_sim_id(true_values_path):
     true_values_file_pattern = re.compile(true_values_file_pattern_str)
     m = true_values_file_pattern.match(true_values_path)
     if not m:
-        raise Exception(
+        raise errors.SimulationStudyError(
             f"Unexpected true values file name: {true_values_path}"
         )
     seed = m.group("seed")
@@ -1126,12 +1365,12 @@ def parse_sim_results(
     results = pycoevolity.fileio.load_json(results_path)
     sim_configs = results["simulation_configs"]
     if not pycoevolity.fileio.file_names_are_unique(sim_configs):
-        raise Exception(
+        raise errors.SimulationStudyError(
             "Simulation config file names are not unique"
         )
     inf_configs = results["inference_configs"]
     if not pycoevolity.fileio.file_names_are_unique(inf_configs):
-        raise Exception(
+        raise errors.SimulationStudyError(
             "Inference config file names are not unique"
         )
     nchains = results["number_of_chains"]
@@ -1139,9 +1378,13 @@ def parse_sim_results(
     parameter_names = None
 
     workers = []
-    with multiprocessing.Pool(number_of_procs) as pool:
+    with _get_pool(number_of_procs) as pool:
         for sim_conf, sims in results["simulations"].items():
-            assert sim_conf in sim_configs
+            if not sim_conf in sim_configs:
+                raise errors.SimulationStudyError(
+                    f"Simulation config '{sim_conf}' is not listed in "
+                    "'simulation_configs'"
+                )
             for true_vals_path, rep_data in sims.items():
                 true_vals_path = get_result_path(true_vals_path, results_dir)
                 true_values = parse_true_values(true_vals_path)
@@ -1155,9 +1398,25 @@ def parse_sim_results(
                         include_time_in_coal_units = include_time_in_coal_units,
                     )
                 for analysis_conf, analysis_results in rep_data["analyses"].items():
-                    assert analysis_conf in inf_configs
+                    if not analysis_conf in inf_configs:
+                        raise errors.SimulationStudyError(
+                            f"Inference config '{analysis_conf}' is not "
+                            "listed in 'inference_configs'"
+                        )
                     chains = analysis_results["chains"]
-                    assert len(chains) == nchains
+                    if len(chains) != nchains:
+                        raise errors.SimulationStudyError(
+                            f"Expected {nchains} chains for analysis of "
+                            f"'{true_vals_path}' with '{analysis_conf}', but "
+                            f"found {len(chains)}"
+                        )
+                    for seed in chains:
+                        if not chains[seed]["state_log_path"]:
+                            raise errors.SimulationStudyError(
+                                f"Chain with seed {seed} for analysis of "
+                                f"'{true_vals_path}' with '{analysis_conf}' "
+                                "has not been run"
+                            )
                     run_times = [chains[seed]["run_time"] for seed in chains]
                     log_paths = [chains[seed]["state_log_path"] for seed in chains]
                     log_paths = [get_result_path(p, results_dir) for p in log_paths]
@@ -1196,7 +1455,7 @@ def parse_sim_results(
                     f"{i + 1} of {num_workers} result parsing workers finished\n"
                 )
         sys.stdout.write(
-            f"{i + 1} of {num_workers} result parsing workers finished\n"
+            f"{len(results)} of {num_workers} result parsing workers finished\n"
         )
     results.sort(key=operator.itemgetter(
         'simulation_config',
@@ -1207,7 +1466,23 @@ def parse_sim_results(
     return df
 
 def append_results(previous_results, new_results):
+    """
+    Add the simulations in `new_results` (simulation config -> true values
+    path -> simulation data) to `previous_results["simulations"]`.
+
+    Raises SimulationStudyError, without modifying `previous_results`, if a
+    simulation is already in `previous_results`.
+    """
+    prev_sims = previous_results["simulations"]
     for sim_config, sim_reps in new_results.items():
+        for true_vals_path in sim_reps:
+            if true_vals_path in prev_sims.get(sim_config, {}):
+                raise errors.SimulationStudyError(
+                    f"Simulation '{true_vals_path}' of config '{sim_config}' "
+                    "is already in the results"
+                )
+    for sim_config, sim_reps in new_results.items():
+        if not sim_config in prev_sims:
+            prev_sims[sim_config] = {}
         for true_vals_path, infer_info in sim_reps.items():
-            assert not true_vals_path in previous_results["simulations"][sim_config]
-            previous_results["simulations"][sim_config][true_vals_path] = infer_info
+            prev_sims[sim_config][true_vals_path] = infer_info

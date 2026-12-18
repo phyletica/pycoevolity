@@ -35,7 +35,7 @@ def parse_cli_args(argv = None):
     parser.add_argument(
         '-p', '--number-of-procs',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 4,
         help = (
             'The number of parallel processes to use to analyze '
@@ -50,13 +50,13 @@ def parse_cli_args(argv = None):
         help = (
             'The timeout (in seconds) for each ecoevolity MCMC chain. '
             'If a chain runs longer than this the subprocess will stop the '
-            'chain and raise an error.'
+            'chain and raise an error. A value of 0 means no timeout.'
         ),
     )
     parser.add_argument(
         '-a', '--chain-attempts',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 3,
         help = (
             'The max number of times to try running each ecoevolity MCMC '
@@ -66,6 +66,9 @@ def parse_cli_args(argv = None):
 
     args = parser.parse_args(argv)
     return args
+
+def _raise_system_exit(signum, frame):
+    raise SystemExit(128 + signum)
 
 def main(argv = None):
     args = parse_cli_args(argv)
@@ -84,19 +87,16 @@ def main(argv = None):
     json_dir = os.path.dirname(json_path)
     results = pycoevolity.fileio.load_json(json_path)
     rel_sim_files_dir = results["simulation_files_dir"]
-    abs_sim_files_dir = os.path.abspath(rel_sim_files_dir)
-
-    # If the process is killed externally, let's make sure the analyses that
-    # have finished get recorded in the json file
-    def handle_exit(signum, frame):
-        pycoevolity.fileio.write_json(results, json_path, indent = 4)
-    signal.signal(signal.SIGTERM, handle_exit)
-    signal.signal(signal.SIGINT, handle_exit)
+    abs_sim_files_dir = os.path.abspath(
+        os.path.join(json_dir, rel_sim_files_dir))
 
     sys.stdout.write(
         f"Starting ecoevolity analyses of simulated datasets...\n"
     )
     num_analyses = 0
+    # Treat SIGTERM like Ctrl-C (SIGINT): stop the analyses, and record the
+    # ones that finished (see below) before exiting
+    previous_sigterm_handler = signal.signal(signal.SIGTERM, _raise_system_exit)
     try:
         num_analyses = pycoevolity.ecoevolity.run_analyses_on_sims(
             sim_data = results["simulations"],
@@ -106,14 +106,24 @@ def main(argv = None):
             relax_constant_sites = False,
             relax_missing_sites = False,
             relax_triallelic_sites = False,
-            timeout = args.chain_timeout,
+            # 0 means no timeout
+            timeout = args.chain_timeout if args.chain_timeout > 0 else None,
             max_num_attempts = args.chain_attempts,
             output_dir = rel_sim_files_dir,
         )
-    except Exception as e:
+    except BaseException as e:
         # Write results so any completed analyses won't need to be re-run
         pycoevolity.fileio.write_json(results, json_path, indent = 4)
-        raise e
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            sys.stderr.write(
+                "\nAnalyses interrupted; the analyses that finished were "
+                f"recorded in '{json_path}'\n"
+            )
+            if isinstance(e, KeyboardInterrupt):
+                sys.exit(130)
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm_handler)
 
     if num_analyses == 0:
         sys.stdout.write(
@@ -121,41 +131,9 @@ def main(argv = None):
             "complete.\n"
         )
     else:
-        # Write results now, so we don't have to repeat ecoevolity analyses if
-        # something goes wrong with sumcoevolity below
         pycoevolity.fileio.write_json(results, json_path, indent = 4)
         sys.stdout.write(
             "All ecoevolity analyses are complete.\n"
-            f"Analysis data written to '{json_path}'\n"
-            f"Analysis files output in '{abs_sim_files_dir}'\n"
-        )
-    sys.stdout.write(
-        f"Running sumcoevolity on ecoevolity results...\n"
-    )
-    num_analyses = 0
-    try:
-        num_analyses = pycoevolity.ecoevolity.add_sumcoevolity_to_results(
-            sim_data = results["simulations"],
-            working_dir = json_dir,
-            eco_exe_dir = eco_exe_dir,
-            output_dir = rel_sim_files_dir,
-            num_prior_draws = results["number_of_prior_draws"],
-            burnin = results["burnin"],
-            number_of_procs = args.number_of_procs,
-        )
-    except Exception as e:
-        # Write results so any completed analyses won't need to be re-run
-        pycoevolity.fileio.write_json(results, json_path, indent = 4)
-        raise e
-    if num_analyses == 0:
-        sys.stdout.write(
-            "All sumcoevolity analyses of ecoevolity results were already "
-            "complete.\n"
-        )
-    else:
-        pycoevolity.fileio.write_json(results, json_path, indent = 4)
-        sys.stdout.write(
-            "All sumcoevolity analyses are complete.\n"
             f"Analysis data written to '{json_path}'\n"
             f"Analysis files output in '{abs_sim_files_dir}'\n"
         )

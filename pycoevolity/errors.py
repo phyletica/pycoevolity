@@ -19,3 +19,15 @@ class InvalidSetPartitionError(PycoevolityError):
 class PartitionTableError(PycoevolityError):
     def __init__(self, *args, **kwargs):
         PycoevolityError.__init__(self, *args, **kwargs)
+
+class EcoevolityConfigError(PycoevolityError):
+    def __init__(self, *args, **kwargs):
+        PycoevolityError.__init__(self, *args, **kwargs)
+
+class EcoevolityRunError(PycoevolityError):
+    def __init__(self, *args, **kwargs):
+        PycoevolityError.__init__(self, *args, **kwargs)
+
+class SimulationStudyError(PycoevolityError):
+    def __init__(self, *args, **kwargs):
+        PycoevolityError.__init__(self, *args, **kwargs)

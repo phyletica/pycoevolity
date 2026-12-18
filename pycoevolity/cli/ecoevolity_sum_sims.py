@@ -4,7 +4,6 @@ import os
 import sys
 import argparse
 import pandas as pd
-import seaborn as sns
 
 import pycoevolity
 
@@ -25,7 +24,7 @@ def parse_cli_args(argv = None):
     parser.add_argument(
         '-p', '--number-of-procs',
         action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 4,
         help = (
             'The number of parallel processes to use to parse results of '
