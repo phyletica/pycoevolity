@@ -64,6 +64,9 @@ Changes
 -   New package dependencies: matplotlib, numpy, scipy, seaborn,
     scikit-learn, pandas, and pyyaml.
 -   Python 3.11 or newer is now required (scipy >= 1.16 requires it).
+-   Faster parsing of loci and FASTA data (by `loci2nex`, `loci2phy`,
+    `fastas2nex`, and `fastas2phy`), and faster writing when subsampling or
+    splitting large numbers of loci.
 
 Bug fixes
 ---------
@@ -79,6 +82,14 @@ Bug fixes
     included in builds made from a git repository (via setuptools_scm); a
     build from a source tree without git history omitted them, breaking the
     command-line tools and the tests.
+-   Fixing `Loci.split_loci` (the `--split` option of `loci2nex`,
+    `loci2phy`, `fastas2nex`, and `fastas2phy`), which always failed with a
+    `NameError`.
+-   Fixing an `IndexError` when removing triallelic sites and converting to
+    binary characters together, which happened whenever a locus had a
+    triallelic site.
+-   Fixing temp locus files being deleted while a copy of the loci (e.g., one
+    of the two halves made by `--split`) was still using them.
 
 
 Version 0.5

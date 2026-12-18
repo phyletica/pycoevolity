@@ -341,6 +341,50 @@ END;
         #     self.assertEqual(lines[i], elines[i])
         self.assertEqual(out_str, expected_out_str)
 
+    def test_split_phylip(self):
+        # Bug B1: '--split' currently fails with NameError.
+        loci_path = self.get_test_path(prefix = "temp-loci")
+        loci_str = """>a    ACG
+>b    ACT
+//        |0|
+>a    ACGTA
+>b    TGCAA
+//        |1|
+"""
+        with open(loci_path, "w") as out:
+            out.write(loci_str)
+        args = [
+            "--split",
+            "--seed", "1234",
+            loci_path,
+        ]
+        out_stream = io.StringIO()
+        with redirect_stdout(out_stream):
+            loci2alignment.main_phylip(argv = args)
+        out_str = out_stream.getvalue()
+
+        # Set 2 is written first, then set 1. Each set gets one of the two
+        # loci; which one depends on the RNG, so accept either assignment.
+        # Label buffer: 2 (label) + 4 (prefix) + 4 (suffix) + 4 = 14
+        set1_first_locus = (
+            "2 5\n"
+            "set2>aset2    ACGTA\n"
+            "set2>bset2    TGCAA\n"
+            "2 3\n"
+            "set1>aset1    ACG\n"
+            "set1>bset1    ACT\n"
+        )
+        set1_second_locus = (
+            "2 3\n"
+            "set2>aset2    ACG\n"
+            "set2>bset2    ACT\n"
+            "2 5\n"
+            "set1>aset1    ACGTA\n"
+            "set1>bset1    TGCAA\n"
+        )
+        self.assertIn(out_str, [set1_first_locus, set1_second_locus])
+
+
 if __name__ == '__main__':
     unittest.main()
 
