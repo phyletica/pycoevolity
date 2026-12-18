@@ -36,6 +36,14 @@ def main(argv = sys.argv):
                     'can use in conjuction with the \'--with-replacement\' '
                     'option if you want to randomly sample loci with '
                     'replacement.'))
+    parser.add_argument('--with-replacement',
+            action = 'store_true',
+            help = ('If \'--number-of-loci\' is specified, that number of '
+                    'loci will be randomly subsampled without replacement. '
+                    'This option will change that behavior to randomly sample '
+                    'with replacement. If the \'--number-of-loci\' option is '
+                    'NOT specified, this argument is ignored, and all loci '
+                    'are converted and output.'))
     parser.add_argument('-d', '--sample-to-delete',
             action = 'append',
             type = str,

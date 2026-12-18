@@ -90,6 +90,14 @@ Bug fixes
     triallelic site.
 -   Fixing temp locus files being deleted while a copy of the loci (e.g., one
     of the two halves made by `--split`) was still using them.
+-   Sampling loci with replacement now writes repeated loci (a bootstrap
+    sample): `loci2dppmsbayes --with-replacement` previously wrote each drawn
+    locus only once, and `fastas2fastas` failed when a locus was drawn twice
+    (repeated files are named `<name>-copy2.fasta`, ...).
+-   Fixing `loci2dppmsbayes`, which always failed with a `NameError`
+    (`make_directory` was not imported).
+-   Adding the missing `--with-replacement` option to `fastas2fastas`; using
+    `--number-of-loci` previously always failed with an `AttributeError`.
 
 
 Version 0.5

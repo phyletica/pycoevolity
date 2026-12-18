@@ -750,8 +750,7 @@ class Loci(object):
         if not self._sample_indices:
             return sum(self._numbers_of_sites)
         else:
-            sampled = set(self._sample_indices)
-            return sum(ns for i, ns in enumerate(self._numbers_of_sites) if i in sampled)
+            return sum(self._numbers_of_sites[i] for i in self._sample_indices)
 
     number_of_sites = property(_get_total_number_of_sites)
 
@@ -844,8 +843,7 @@ class Loci(object):
     def write_nexus_charset_block(self, stream):
         nsites = self._numbers_of_sites
         if self._sample_indices:
-            sampled = set(self._sample_indices)
-            nsites = [n for i, n in enumerate(self._numbers_of_sites) if i in sampled]
+            nsites = [self._numbers_of_sites[i] for i in self._sample_indices]
         stream.write("BEGIN SETS;\n")
         total_n_sites = 0
         for i, n in enumerate(nsites):
@@ -859,8 +857,7 @@ class Loci(object):
     def write_nexus_charpartition(self, stream):
         nsites = self._numbers_of_sites
         if self._sample_indices:
-            sampled = set(self._sample_indices)
-            nsites = [n for i, n in enumerate(self._numbers_of_sites) if i in sampled]
+            nsites = [self._numbers_of_sites[i] for i in self._sample_indices]
         stream.write("BEGIN SETS;\n")
         stream.write("    CHARPARTITION loci =\n")
         total_n_sites = 0
@@ -1092,8 +1089,7 @@ class Loci(object):
         labels = self._get_labels()
         paths = self._tmp_locus_paths
         if self._sample_indices:
-            sampled = set(self._sample_indices)
-            paths = [p for i, p in enumerate(self._tmp_locus_paths) if i in sampled]
+            paths = [self._tmp_locus_paths[i] for i in self._sample_indices]
         for i, tmp_path in enumerate(paths):
             if i > 0:
                 stream.write("\n")
@@ -1137,8 +1133,7 @@ class Loci(object):
             suffix = self.label_suffix
         paths = self._tmp_locus_paths
         if self._sample_indices:
-            sampled = set(self._sample_indices)
-            paths = [p for i, p in enumerate(self._tmp_locus_paths) if i in sampled]
+            paths = [self._tmp_locus_paths[i] for i in self._sample_indices]
         for i, tmp_path in enumerate(paths):
             locus_number = "{locus_num:0{buffer_size}d}".format(
                     locus_num = i,
@@ -1219,11 +1214,17 @@ class Loci(object):
         path_indices = range(len(self._numbers_of_sites))
         if self._sample_indices:
             path_indices = self._sample_indices
+        occurrences = {}
         for counter, locus_idx in enumerate(path_indices):
             tmp_path = self._tmp_locus_paths[locus_idx]
             if len(self._paths) == len(self._numbers_of_sites):
-                path = os.path.join(directory,
-                        os.path.basename(self._paths[locus_idx]))
+                occurrences[locus_idx] = occurrences.get(locus_idx, 0) + 1
+                file_name = os.path.basename(self._paths[locus_idx])
+                if occurrences[locus_idx] > 1:
+                    root, ext = os.path.splitext(file_name)
+                    file_name = "{0}-copy{1}{2}".format(
+                            root, occurrences[locus_idx], ext)
+                path = os.path.join(directory, file_name)
             else:
                 locus_number = "{locus_num:0{buffer_size}d}".format(
                         locus_num = counter,
