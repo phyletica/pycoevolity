@@ -5,7 +5,7 @@ import os
 import sys
 import logging
 import io
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 
 from pycoevolity.cli import loci2alignment
 from pycoevolity.test import TestLevel
@@ -383,6 +383,71 @@ END;
             "set1>bset1    TGCAA\n"
         )
         self.assertIn(out_str, [set1_first_locus, set1_second_locus])
+
+
+class Loci2AlignmentSkippedLociTestCase(PycoevolityTestCase):
+    def setUp(self):
+        self.set_up()
+
+    def tearDown(self):
+        self.tear_down()
+
+    def run_phylip(self, loci_str):
+        loci_path = self.get_test_path(prefix = "temp-loci")
+        with open(loci_path, "w") as out:
+            out.write(loci_str)
+        out_stream = io.StringIO()
+        err_stream = io.StringIO()
+        with redirect_stdout(out_stream), redirect_stderr(err_stream):
+            loci2alignment.main_phylip(argv = [loci_path])
+        return out_stream.getvalue(), err_stream.getvalue()
+
+    def test_all_missing_locus_skipped(self):
+        # Locus 2 is all missing once N is treated as ?, so it is skipped.
+        loci_str = (
+            "a    ACGT\n"
+            "b    ACGA\n"
+            "//        |0|\n"
+            "a    ?-N\n"
+            "b    N?-\n"
+            "//        |1|\n"
+            "a    GG\n"
+            "b    GC\n"
+            "//        |2|\n"
+        )
+        out_str, err_str = self.run_phylip(loci_str)
+        self.assertEqual(out_str,
+            "2 6\n"
+            "a    ACGT\n"
+            "b    ACGA\n"
+            "\n"
+            "GG\n"
+            "GC\n")
+        self.assertIn("\tNumber of loci:  2\n", err_str)
+        self.assertIn("\tNumber of sites: 6\n", err_str)
+        self.assertIn(
+            "\tNumber of loci skipped (no sites or sequences left): 1\n",
+            err_str)
+
+    def test_no_skipped_line_without_skips(self):
+        # Passes before the change.
+        loci_str = (
+            "a    ACGT\n"
+            "b    ACGA\n"
+            "//        |0|\n"
+            "a    GG\n"
+            "b    GC\n"
+            "//        |1|\n"
+        )
+        out_str, err_str = self.run_phylip(loci_str)
+        self.assertEqual(out_str,
+            "2 6\n"
+            "a    ACGT\n"
+            "b    ACGA\n"
+            "\n"
+            "GG\n"
+            "GC\n")
+        self.assertNotIn("skipped", err_str)
 
 
 if __name__ == '__main__':

@@ -118,6 +118,9 @@ def main(argv = sys.argv):
     sys.stderr.write("\tNumber of taxa:  {0}\n".format(data.number_of_taxa))
     sys.stderr.write("\tNumber of loci:  {0}\n".format(data.number_of_loci))
     sys.stderr.write("\tNumber of sites: {0}\n".format(data.number_of_sites))
+    if data.number_of_loci_skipped > 0:
+        sys.stderr.write("\tNumber of loci skipped (no sites or sequences left): {0}\n".format(
+                data.number_of_loci_skipped))
 
     (
         pairwise_summary,

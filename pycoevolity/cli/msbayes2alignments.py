@@ -93,6 +93,9 @@ def main(argv = sys.argv, write_method = "write_nexus"):
                 data.number_of_triallelic_sites_found))
         sys.stderr.write("\tNumber of triallelic sites removed: {0}\n".format(
                 data.number_of_triallelic_sites_removed))
+        if data.number_of_loci_skipped > 0:
+            sys.stderr.write("\tNumber of loci skipped (no sites or sequences left): {0}\n".format(
+                    data.number_of_loci_skipped))
 
         out_name = f"{comparison_label}.nex"
         comp_path = f'{args.comparison_prefix}{out_name}'
