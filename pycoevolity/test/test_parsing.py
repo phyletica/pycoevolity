@@ -1717,16 +1717,25 @@ class LociPyradMissingColumnTestCase(LociTestBase):
 
 class StubRng(object):
     """
-    Stand-in for random.Random whose `sample` returns fixed indices.
+    Stand-in for random.Random whose `sample` returns fixed indices and whose
+    `randint` returns the same preset values, one per call, in order.
     """
     def __init__(self, indices):
         self.indices = list(indices)
         self.calls = []
+        self.randint_calls = []
+        self._next_randint = 0
 
     def sample(self, population, k):
         self.calls.append((list(population), k))
         assert k == len(self.indices)
         return list(self.indices)
+
+    def randint(self, a, b):
+        self.randint_calls.append((a, b))
+        v = self.indices[self._next_randint]
+        self._next_randint += 1
+        return v
 
 
 class LociSamplingTestCase(LociTestBase):
@@ -1900,6 +1909,266 @@ class LociSamplingTestCase(LociTestBase):
         # Original is unaffected
         self.assertEqual(data.number_of_loci, 2)
         self.assertEqual(data.number_of_sites, 6)
+
+
+class LociSamplingWithReplacementTestCase(LociTestBase):
+    """
+    Sampling with replacement is a bootstrap: every drawn index is one locus
+    in every count and output, in sorted index order.
+    """
+
+    def get_data(self):
+        # Same 4-locus fixture: lengths 1, 2, 3, 5; 'c' only in locus 1.
+        return LociSamplingTestCase.get_data(self)
+
+    def register_dir_contents(self, directory):
+        for path, dirs, files in os.walk(directory):
+            for d in dirs:
+                self.register_dir(os.path.join(path, d))
+            for f in files:
+                self.register_file(os.path.join(path, f))
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def sample_0_2_2(self, data):
+        # Draws 2, 0, 2 -> sorted indices [0, 2, 2]
+        rng = StubRng([2, 0, 2])
+        data.sample_loci(rng, 3, with_replacement = True)
+        self.assertEqual(rng.randint_calls, [(0, 3), (0, 3), (0, 3)])
+        self.assertEqual(rng.calls, [])
+        return rng
+
+    def test_counts_and_alignment(self):
+        data = self.get_data()
+        self.sample_0_2_2(data)
+        self.assertEqual(data.number_of_loci, 3)
+        # 1 + 3 + 3
+        self.assertEqual(data.number_of_sites, 7)
+        self.assertEqual(self.get_phylip(data),
+                "3 7\n"
+                "a    A\n"
+                "b    C\n"
+                "c    ?\n"
+                "\n"
+                "ACG\n"
+                "ACT\n"
+                "???\n"
+                "\n"
+                "ACG\n"
+                "ACT\n"
+                "???\n")
+
+        s = StringIO()
+        data.write_nexus_charset_block(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-1;\n"
+                "    CHARSET locus2=2-4;\n"
+                "    CHARSET locus3=5-7;\n"
+                "END;\n")
+
+        s = StringIO()
+        data.write_nexus_charpartition(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARPARTITION loci =\n"
+                "        1: 1-1,\n"
+                "        2: 2-4,\n"
+                "        3: 5-7;\n"
+                "END;\n")
+
+        s = StringIO()
+        data.write_nexus(s, include_charset_block = True)
+        self.assertEqual(s.getvalue(),
+                "#NEXUS\n"
+                "\n"
+                "BEGIN TAXA;\n"
+                "    DIMENSIONS NTAX=3;\n"
+                "    TAXLABELS\n"
+                "        a\n"
+                "        b\n"
+                "        c\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN CHARACTERS;\n"
+                "    DIMENSIONS NCHAR=7;\n"
+                "    FORMAT DATATYPE=DNA MISSING=? GAP=- INTERLEAVE=YES;\n"
+                "    MATRIX\n"
+                "        a    A\n"
+                "        b    C\n"
+                "        c    ?\n"
+                "\n"
+                "        a    ACG\n"
+                "        b    ACT\n"
+                "        c    ???\n"
+                "\n"
+                "        a    ACG\n"
+                "        b    ACT\n"
+                "        c    ???\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-1;\n"
+                "    CHARSET locus2=2-4;\n"
+                "    CHARSET locus3=5-7;\n"
+                "END;\n")
+
+    def test_write_fasta_files(self):
+        data = self.get_data()
+        self.sample_0_2_2(data)
+        out_dir = self.get_test_subdir(prefix = "temp-fasta-dir")
+        table = StringIO()
+        try:
+            data.write_fasta_files(out_dir,
+                    write_sample_table = True,
+                    sample_table_stream = table,
+                    sample_table_directory = out_dir)
+        finally:
+            self.register_dir_contents(out_dir)
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                ["pair-0-locus-0.fasta",
+                 "pair-0-locus-1.fasta",
+                 "pair-0-locus-2.fasta"])
+        # Populations are the labels themselves (no delimiter): a, b, c.
+        self.assertEqual(
+                self.read(os.path.join(out_dir, "pair-0-locus-0.fasta")),
+                ">a\nA\n>b\nC\n")
+        self.assertEqual(
+                self.read(os.path.join(out_dir, "pair-0-locus-1.fasta")),
+                ">a\nACG\n>b\nACT\n")
+        self.assertEqual(
+                self.read(os.path.join(out_dir, "pair-0-locus-2.fasta")),
+                ">a\nACG\n>b\nACT\n")
+        # Columns: pair, locus, 1.0, 1.0, sample sizes for a b c, 1.0,
+        # length, 0.25 x 3, path.
+        self.assertEqual(table.getvalue(),
+                "pair-0\tlocus-0\t1.0\t1.0\t1\t1\t0\t1.0\t1\t0.25\t0.25\t0.25\tpair-0-locus-0.fasta\n"
+                "pair-0\tlocus-1\t1.0\t1.0\t1\t1\t0\t1.0\t3\t0.25\t0.25\t0.25\tpair-0-locus-1.fasta\n"
+                "pair-0\tlocus-2\t1.0\t1.0\t1\t1\t0\t1.0\t3\t0.25\t0.25\t0.25\tpair-0-locus-2.fasta\n")
+
+    def write_named_fasta(self, directory, name, labeled_seqs):
+        path = os.path.join(directory, name)
+        with open(path, "w") as out:
+            for label, seq in labeled_seqs:
+                out.write(">{0}\n{1}\n".format(label, seq))
+        self.register_file(path)
+        return path
+
+    def test_write_union_fasta_files_fasta_input(self):
+        in_dir = self.get_test_subdir(prefix = "temp-in-dir")
+        paths = [
+                self.write_named_fasta(in_dir, "alpha.fasta",
+                        [("a", "AC"), ("b", "GT")]),
+                self.write_named_fasta(in_dir, "beta.fasta",
+                        [("a", "TTT"), ("c", "GGG")]),
+                ]
+        data = parsing.Loci.from_fastas(paths)
+        # Draws 0, 1, 0, 0 -> sorted indices [0, 0, 0, 1]
+        rng = StubRng([0, 1, 0, 0])
+        data.sample_loci(rng, 4, with_replacement = True)
+        self.assertEqual(rng.randint_calls, [(0, 1)] * 4)
+        self.assertEqual(data.number_of_loci, 4)
+        out_dir = self.get_test_subdir(prefix = "temp-out-dir")
+        try:
+            data.write_union_fasta_files(out_dir)
+        finally:
+            self.register_dir_contents(out_dir)
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                ["alpha-copy2.fasta",
+                 "alpha-copy3.fasta",
+                 "alpha.fasta",
+                 "beta.fasta"])
+        alpha = ">a\nAC\n>b\nGT\n>c\n??\n"
+        beta = ">a\nTTT\n>b\n???\n>c\nGGG\n"
+        self.assertEqual(self.read(os.path.join(out_dir, "alpha.fasta")),
+                alpha)
+        self.assertEqual(
+                self.read(os.path.join(out_dir, "alpha-copy2.fasta")),
+                alpha)
+        self.assertEqual(
+                self.read(os.path.join(out_dir, "alpha-copy3.fasta")),
+                alpha)
+        self.assertEqual(self.read(os.path.join(out_dir, "beta.fasta")),
+                beta)
+
+    def test_write_union_fasta_files_fasta_input_no_extension(self):
+        # Temp test files have no extension, so the copy suffix goes at the
+        # end of the name.
+        path0 = self.write_fasta([("a", "AC"), ("b", "GT")])
+        path1 = self.write_fasta([("a", "TTT"), ("c", "GGG")])
+        name0 = os.path.basename(path0)
+        name1 = os.path.basename(path1)
+        self.assertNotIn(".", name0)
+        self.assertNotIn(".", name1)
+        data = parsing.Loci.from_fastas([path0, path1])
+        # Draws 1, 0, 1 -> sorted indices [0, 1, 1]
+        rng = StubRng([1, 0, 1])
+        data.sample_loci(rng, 3, with_replacement = True)
+        self.assertEqual(rng.randint_calls, [(0, 1)] * 3)
+        out_dir = self.get_test_subdir(prefix = "temp-out-dir")
+        try:
+            data.write_union_fasta_files(out_dir)
+        finally:
+            self.register_dir_contents(out_dir)
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                sorted([name0, name1, name1 + "-copy2"]))
+        locus0 = ">a\nAC\n>b\nGT\n>c\n??\n"
+        locus1 = ">a\nTTT\n>b\n???\n>c\nGGG\n"
+        self.assertEqual(self.read(os.path.join(out_dir, name0)), locus0)
+        self.assertEqual(self.read(os.path.join(out_dir, name1)), locus1)
+        self.assertEqual(
+                self.read(os.path.join(out_dir, name1 + "-copy2")),
+                locus1)
+
+    def test_write_union_fasta_files_pyrad_input(self):
+        # One input file holds both loci, so output files are numbered by
+        # position: locus-0, locus-1, ...
+        path = self.write_pyrad([
+                [("a", "AC"), ("b", "GT")],
+                [("a", "TTT"), ("c", "GGG")],
+                ])
+        data = parsing.Loci.from_pyrad(path)
+        # Draws 1, 0, 1 -> sorted indices [0, 1, 1]
+        rng = StubRng([1, 0, 1])
+        data.sample_loci(rng, 3, with_replacement = True)
+        self.assertEqual(rng.randint_calls, [(0, 1)] * 3)
+        out_dir = self.get_test_subdir(prefix = "temp-out-dir")
+        try:
+            data.write_union_fasta_files(out_dir)
+        finally:
+            self.register_dir_contents(out_dir)
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                ["locus-0.fasta", "locus-1.fasta", "locus-2.fasta"])
+        locus0 = ">a\nAC\n>b\nGT\n>c\n??\n"
+        locus1 = ">a\nTTT\n>b\n???\n>c\nGGG\n"
+        self.assertEqual(self.read(os.path.join(out_dir, "locus-0.fasta")),
+                locus0)
+        self.assertEqual(self.read(os.path.join(out_dir, "locus-1.fasta")),
+                locus1)
+        self.assertEqual(self.read(os.path.join(out_dir, "locus-2.fasta")),
+                locus1)
+
+    def test_clone_of_unsampled_loci(self):
+        # Indices [0, 2, 2] drawn; loci 1 and 3 were never drawn.
+        data = self.get_data()
+        self.sample_0_2_2(data)
+        rest = data.get_clone_of_unsampled_loci()
+        self.assertEqual(rest.number_of_loci, 2)
+        # 2 + 5
+        self.assertEqual(rest.number_of_sites, 7)
+        self.assertEqual(self.get_phylip(rest),
+                "3 7\n"
+                "a    AC\n"
+                "b    AG\n"
+                "c    TT\n"
+                "\n"
+                "ACGTA\n"
+                "TGCAA\n"
+                "?????\n")
 
 
 class LociSplitTestCase(LociTestBase):

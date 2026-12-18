@@ -122,8 +122,8 @@ def main(argv = sys.argv):
 
     fasta_dir = os.path.join(args.output_dir, "fasta-alignments")
     nexus_dir = os.path.join(args.output_dir, "nexus-alignments")
-    make_directory(fasta_dir)
-    make_directory(nexus_dir)
+    pycoevolity.fileio.make_directory(fasta_dir)
+    pycoevolity.fileio.make_directory(nexus_dir)
     relative_fasta_dir = os.path.relpath(fasta_dir, start = args.output_dir)
 
     pair_number_buffer = len(str(len(args.loci_paths)))
