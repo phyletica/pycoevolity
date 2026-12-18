@@ -9,7 +9,7 @@ authors = [
     ]
 description = "Package for summarizing output of ecoevolity"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE.txt"]
 classifiers = [

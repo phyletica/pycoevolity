@@ -63,6 +63,7 @@ Changes
     validators and help formatters to `argparse_utils`.
 -   New package dependencies: matplotlib, numpy, scipy, seaborn,
     scikit-learn, pandas, and pyyaml.
+-   Python 3.11 or newer is now required (scipy >= 1.16 requires it).
 
 Bug fixes
 ---------
