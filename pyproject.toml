@@ -78,7 +78,7 @@ addopts = "--cov --doctest-modules"
 include-package-data = true
 
 [tool.setuptools.package-data]
-"pycoevolity.test" = ["data/*"]
+"pycoevolity.test" = ["data/*", "data/**/*"]
 
 [tool.setuptools_scm]
 # This section must exist, even if empty
