@@ -179,7 +179,7 @@ Skipping plotting of the number of events.
     fig.savefig(plot_path, bbox_inches = "tight")
     plt.close(fig)
 
-def parse_cli_args():
+def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -353,7 +353,7 @@ def parse_cli_args():
             'for more info.'
         ),
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 def check_for_existing_outputs(output_prefix, file_ext):
     output_pattern = f"{output_prefix}prior-*.{file_ext}"
@@ -369,8 +369,8 @@ def check_for_existing_outputs(output_prefix, file_ext):
         sys.stderr.write(msg)
         sys.exit(1)
 
-def main_cli():
-    args = parse_cli_args()
+def main(argv = None):
+    args = parse_cli_args(argv)
 
     sns.set_theme(
         context = args.context,
@@ -639,4 +639,4 @@ from Sample {sample_idx + 1} are not equal:
                 )
 
 if __name__ == "__main__":
-    main_cli()
+    main()

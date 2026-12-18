@@ -15,6 +15,7 @@ def parse_config_label_order_arg(arg, sep):
     return tuple(labels)
 
 def parse_cli_args(
+    argv = None,
     col_title_template_default = "{col_name}",
     row_title_template_default = "{row_name}",
 ):
@@ -310,7 +311,7 @@ def parse_cli_args(
             'seaborn.FacetGrid.set_titles method.'
         ),
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args
 
 def write_existing_path_warning(path, out_stream = sys.stderr):
@@ -329,10 +330,11 @@ def parse_parameter_yaml(path):
             ret[key][sub_key] = d[key].get(sub_key, None)
     return ret
 
-def main_cli():
+def main(argv = None):
     col_title_template_default = "{col_name}"
     row_title_template_default = "{row_name}"
     args = parse_cli_args(
+        argv = argv,
         col_title_template_default = col_title_template_default,
         row_title_template_default = row_title_template_default,
     )
@@ -648,4 +650,4 @@ def main_cli():
 
 
 if __name__ == "__main__":
-    main_cli()
+    main()

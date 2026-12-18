@@ -8,7 +8,7 @@ import argparse
 import pycoevolity
 
 
-def parse_cli_args():
+def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
@@ -136,11 +136,11 @@ def parse_cli_args():
         ),
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args
 
-def main_cli():
-    args = parse_cli_args()
+def main(argv = None):
+    args = parse_cli_args(argv)
 
     eco_exe_dir = os.path.abspath(
         pycoevolity.ecoevolity.get_ecoevolity_dir(
@@ -287,4 +287,4 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
     )
 
 if __name__ == "__main__":
-    main_cli()
+    main()

@@ -9,7 +9,7 @@ import seaborn as sns
 import pycoevolity
 
 
-def parse_cli_args():
+def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
         formatter_class = pycoevolity.argparse_utils.SmartDefaultsHelpFormatter,
     )
@@ -80,11 +80,11 @@ def parse_cli_args():
         ),
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args
 
-def main_cli():
-    args = parse_cli_args()
+def main(argv = None):
+    args = parse_cli_args(argv)
     config_labels = None
     if args.config_label_file:
         config_labels = pycoevolity.parsing.parse_config_label_yaml(
@@ -112,4 +112,4 @@ def main_cli():
     )
 
 if __name__ == "__main__":
-    main_cli()
+    main()
