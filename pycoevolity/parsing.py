@@ -8,10 +8,11 @@ import math
 import multiprocessing
 import time
 import json
+import shutil
+import weakref
 
 from pycoevolity.fileio import ReadFile
 from pycoevolity import tempfs
-from pycoevolity import seq as seq_utils
 import pycoevolity
 
 _LOG = logging.getLogger(__name__)
@@ -346,12 +347,27 @@ class Loci(object):
             ('A', 'C', 'G', 'T') : 'N',
             }
 
+    # Maps a frozenset of the symbols in an alignment column to the number of
+    # distinct nucleotide states they expand to. Only successful lookups are
+    # stored, so a column with a bad symbol raises an error every time.
+    _symbol_set_state_counts = {}
+
+    # Translation table for treating N as missing data.
+    _n_to_missing_table = str.maketrans("Nn", "??")
+
+    _missing_symbols = frozenset(('?', '-'))
+
     def __init__(self):
         self._labels = set()
         self._population_to_labels = None
         self._populations = None
         self._numbers_of_sites = []
         self._tempfs = tempfs.TempFileSystem()
+        # Remove the temp directory once no Loci (including clones, which
+        # share the TempFileSystem) references it. The callback must not
+        # reference the TempFileSystem, or it would never be collected.
+        weakref.finalize(self._tempfs, shutil.rmtree,
+                self._tempfs.base_dir, ignore_errors = True)
         self._tmp_locus_paths = []
         self._missing_data_proportions = None
         self._remove_triallelic_sites = False
@@ -382,7 +398,7 @@ class Loci(object):
         o._label_prefix = self._label_prefix
         o._sample_indices = self._sample_indices
         o._label_change_dict = self._label_change_dict
-        o._treat_n_as_missing = treat_n_as_missing
+        o._treat_n_as_missing = self._treat_n_as_missing
         return o
 
     @classmethod
@@ -461,9 +477,6 @@ class Loci(object):
             assert len(data._numbers_of_sites) == len(data._tmp_locus_paths)
             yield comp, data
 
-    def __del__(self):
-        self._tempfs.purge()
-
     def sample_loci(self,
             rng,
             number_of_samples,
@@ -485,9 +498,10 @@ class Loci(object):
 
     def get_clone_of_unsampled_loci(self):
         c = self.clone()
+        sampled = set(self._sample_indices)
         indices = []
         for i in range(len(self._numbers_of_sites)):
-            if i not in self._sample_indices:
+            if i not in sampled:
                 indices.append(i)
         c._sample_indices = indices
         return c
@@ -540,12 +554,13 @@ class Loci(object):
         self._populations = sorted(self._population_to_labels.keys())
 
     def _process_locus(self, sequences, remove_missing_columns = False):
+        sequences = [
+                (seq_label, seq if isinstance(seq, str) else "".join(seq))
+                for seq_label, seq in sequences]
         if self._treat_n_as_missing:
-            seqs = []
-            for seq_label, seq_chars in sequences:
-                seq = ["?" if c in ("N", "n") else c for c in seq_chars]
-                seqs.append((seq_label, tuple(seq)))
-            sequences = seqs
+            table = self._n_to_missing_table
+            sequences = [(seq_label, seq.translate(table))
+                    for seq_label, seq in sequences]
         if self._sequences_removed:
             seqs = []
             for seq_label, seq_chars in sequences:
@@ -554,34 +569,45 @@ class Loci(object):
                 else:
                     seqs.append((seq_label, seq_chars))
             sequences = seqs
-        if remove_missing_columns:
-            sequences = seq_utils.remove_missing_columns(
-                labeled_seqs = sequences,
-                missing_symbols = {'?', '-'},
-            )
-        if self.convert_to_binary or self._remove_triallelic_sites:
-            sequences = [[label, list(s)] for label, s in sequences]
-        sequences = list(sequences)
         nsites = len(sequences[0][1])
-        residues = [set() for i in range(nsites)]
-        for site_idx in range(nsites):
-            for seq_idx in range(len(sequences)):
-                symbol = sequences[seq_idx][1][site_idx]
-                r = self.symbol_to_states[symbol]
-                if len(r) > 2:
-                    raise Exception(
-                            "Polymorphic site with more than two states: {0}".format(
-                                    symbol))
-                residues[site_idx].update(r)
-        triallelic_site_indices = []
-        for i, r in enumerate(residues):
-            if len(r) > 2:
-                triallelic_site_indices.append(i)
-        self._number_of_triallelic_sites += len(triallelic_site_indices)
-        if self._remove_triallelic_sites:
-            for site_idx in sorted(triallelic_site_indices, reverse = True):
-                for seq_idx in range(len(sequences)):
-                    sequences[seq_idx][1].pop(site_idx)
+        for label, seq in sequences:
+            assert len(seq) == nsites, (
+                    "Seq length of {0}; expecting {1}".format(
+                            len(seq),
+                            nsites))
+        symbol_to_states = self.symbol_to_states
+        state_counts = self._symbol_set_state_counts
+        # Process the alignment column-wise
+        missing_symbols = self._missing_symbols
+        columns = []
+        triallelic = []
+        columns_changed = False
+        for column in zip(*(seq for label, seq in sequences)):
+            symbols = frozenset(column)
+            if remove_missing_columns and symbols <= missing_symbols:
+                # Drop columns with only missing data
+                columns_changed = True
+                continue
+            nstates = state_counts.get(symbols)
+            if nstates is None:
+                states = set()
+                for symbol in symbols:
+                    r = symbol_to_states[symbol]
+                    if len(r) > 2:
+                        raise Exception(
+                                "Polymorphic site with more than two states: {0}".format(
+                                        symbol))
+                    states.update(r)
+                nstates = len(states)
+                state_counts[symbols] = nstates
+            columns.append(column)
+            triallelic.append(nstates > 2)
+        nsites = len(columns)
+        number_of_triallelic_sites = sum(triallelic)
+        self._number_of_triallelic_sites += number_of_triallelic_sites
+        if self._remove_triallelic_sites and (number_of_triallelic_sites > 0):
+            columns = [c for c, is_tri in zip(columns, triallelic) if not is_tri]
+            columns_changed = True
 
         ######################################################################
         # Ecoevolity has option to automatically re-code triallelic sites, so
@@ -621,47 +647,42 @@ class Loci(object):
         ######################################################################
 
         if self.convert_to_binary:
-            for site_idx in range(nsites):
-                seq_idx = 0
+            # state0 is the first state of the first non-missing symbol in the
+            # column. Any other state is either state1 or is recoded to
+            # state1, so the binary code of a symbol depends only on state0.
+            # Missing symbols (no states) and all-missing columns are left
+            # unchanged.
+            binary_columns = []
+            for column in columns:
                 state0 = None
-                state1 = None
-                while (seq_idx < len(sequences)) and (state0 is None):
-                    states = self.symbol_to_states[sequences[seq_idx][1][site_idx]]
-                    if not states:
-                        seq_idx += 1
-                        continue
-                    if len(states) > 0:
+                for symbol in column:
+                    states = symbol_to_states[symbol]
+                    if states:
                         state0 = states[0]
-                    if len(states) > 1:
-                        state1 = states[1]
-                    seq_idx += 1
-                while (seq_idx < len(sequences)) and (state1 is None):
-                    for s in self.symbol_to_states[sequences[seq_idx][1][site_idx]]:
-                        if s != state0:
-                            state1 = s
-                            break
-                    seq_idx += 1
+                        break
                 if state0 is None:
+                    binary_columns.append(column)
                     continue
-                possible_states = (state0, state1)
-                if state1 is None:
-                    possible_states = (state0,)
-                for seq_idx in range(len(sequences)):
-                    states = list(self.symbol_to_states[sequences[seq_idx][1][site_idx]])
+                codes = {}
+                for symbol in set(column):
+                    states = symbol_to_states[symbol]
                     if not states:
-                        continue
-                    for state_idx in range(len(states)):
-                        if not states[state_idx] in possible_states:
-                            states[state_idx] = state1
-                    new_symbol = 0
-                    if (len(states) < 2):
-                        if states[0] == state1:
-                            new_symbol = 2
+                        codes[symbol] = symbol
+                    elif len(states) < 2:
+                        codes[symbol] = "0" if states[0] == state0 else "2"
                     else:
-                        for s in states:
-                            if s != state0:
-                                new_symbol += 1
-                    sequences[seq_idx][1][site_idx] = str(new_symbol)
+                        codes[symbol] = "1" if state0 in states else "2"
+                binary_columns.append(tuple(codes[symbol] for symbol in column))
+            columns = binary_columns
+            columns_changed = True
+
+        if columns_changed:
+            if columns:
+                rows = zip(*columns)
+            else:
+                rows = (() for i in range(len(sequences)))
+            sequences = [(label, "".join(row))
+                    for (label, seq), row in zip(sequences, rows)]
 
         recorded_length = len(sequences[0][1])
         self._numbers_of_sites.append(recorded_length)
@@ -669,7 +690,7 @@ class Loci(object):
         self._tmp_locus_paths.append(tmp_path)
         expected_length = nsites
         if self._remove_triallelic_sites:
-            expected_length -= len(triallelic_site_indices) 
+            expected_length -= number_of_triallelic_sites
         assert recorded_length == expected_length
         with open(tmp_path, "w") as out:
             for label, seq in sequences:
@@ -679,8 +700,7 @@ class Loci(object):
                                 expected_length))
                 l = self._label_change_dict.get(label, label)
                 self._labels.add(l)
-                seq_str = "".join(seq)
-                out.write("{0}\t{1}\n".format(l, seq_str.upper()))
+                out.write("{0}\t{1}\n".format(l, seq.upper()))
 
     def _parse_loci_file(self):
         with ReadFile(self._paths[0]) as stream:
@@ -702,7 +722,7 @@ class Loci(object):
                 # Treating "N" as "?" is now handled in _process_locus method
                 # below according to the _treat_n_as_missing class attribute
                 # seq = seq.replace("N", "?")
-                seqs.append([label, [c for c in seq]])
+                seqs.append([label, seq])
         if seqs:
             self._process_locus(seqs, remove_missing_columns = True)
         assert len(self._numbers_of_sites) == len(self._tmp_locus_paths)
@@ -730,7 +750,8 @@ class Loci(object):
         if not self._sample_indices:
             return sum(self._numbers_of_sites)
         else:
-            return sum(ns for i, ns in enumerate(self._numbers_of_sites) if i in self._sample_indices)
+            sampled = set(self._sample_indices)
+            return sum(ns for i, ns in enumerate(self._numbers_of_sites) if i in sampled)
 
     number_of_sites = property(_get_total_number_of_sites)
 
@@ -823,7 +844,8 @@ class Loci(object):
     def write_nexus_charset_block(self, stream):
         nsites = self._numbers_of_sites
         if self._sample_indices:
-            nsites = [n for i, n in enumerate(self._numbers_of_sites) if i in self._sample_indices]
+            sampled = set(self._sample_indices)
+            nsites = [n for i, n in enumerate(self._numbers_of_sites) if i in sampled]
         stream.write("BEGIN SETS;\n")
         total_n_sites = 0
         for i, n in enumerate(nsites):
@@ -837,7 +859,8 @@ class Loci(object):
     def write_nexus_charpartition(self, stream):
         nsites = self._numbers_of_sites
         if self._sample_indices:
-            nsites = [n for i, n in enumerate(self._numbers_of_sites) if i in self._sample_indices]
+            sampled = set(self._sample_indices)
+            nsites = [n for i, n in enumerate(self._numbers_of_sites) if i in sampled]
         stream.write("BEGIN SETS;\n")
         stream.write("    CHARPARTITION loci =\n")
         total_n_sites = 0
@@ -857,7 +880,7 @@ class Loci(object):
     @staticmethod
     def _parse_tmp_locus_file(path):
         seqs = {}
-        with ReadFile(path) as stream:
+        with open(path) as stream:
             for line in stream:
                 label, seq = line.strip().split()
                 seqs[label] = seq
@@ -866,7 +889,7 @@ class Loci(object):
     @staticmethod
     def _parse_tmp_locus_file_as_list(path):
         seqs = []
-        with ReadFile(path) as stream:
+        with open(path) as stream:
             for line in stream:
                 label, seq = line.strip().split()
                 seqs.append((label, seq))
@@ -1069,7 +1092,8 @@ class Loci(object):
         labels = self._get_labels()
         paths = self._tmp_locus_paths
         if self._sample_indices:
-            paths = [p for i, p in enumerate(self._tmp_locus_paths) if i in self._sample_indices]
+            sampled = set(self._sample_indices)
+            paths = [p for i, p in enumerate(self._tmp_locus_paths) if i in sampled]
         for i, tmp_path in enumerate(paths):
             if i > 0:
                 stream.write("\n")
@@ -1113,7 +1137,8 @@ class Loci(object):
             suffix = self.label_suffix
         paths = self._tmp_locus_paths
         if self._sample_indices:
-            paths = [p for i, p in enumerate(self._tmp_locus_paths) if i in self._sample_indices]
+            sampled = set(self._sample_indices)
+            paths = [p for i, p in enumerate(self._tmp_locus_paths) if i in sampled]
         for i, tmp_path in enumerate(paths):
             locus_number = "{locus_num:0{buffer_size}d}".format(
                     locus_num = i,

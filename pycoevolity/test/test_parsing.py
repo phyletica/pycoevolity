@@ -4,6 +4,7 @@ import unittest
 import os
 import sys
 import math
+import gc
 try:
     from StringIO import StringIO
 except ImportError:
@@ -1282,6 +1283,736 @@ class MsbayesConfigTestCase(PycoevolityTestCase):
                     raise Exception('Unexpected phylip file line in test')
             concat_alignments[comparison_label] = sequences
         self.assertEqual(self.expected_concat_alignments_recode, concat_alignments)
+
+
+class LociTestBase(PycoevolityTestCase):
+    """
+    Helpers for building tiny loci inputs in temp files.
+
+    All expected values in the subclasses are worked out by hand.
+    """
+
+    def setUp(self):
+        self.set_up()
+
+    def tearDown(self):
+        self.tear_down()
+
+    def write_fasta(self, labeled_seqs, prefix = "temp-locus"):
+        path = self.get_test_path(prefix = prefix)
+        with open(path, "w") as out:
+            for label, seq in labeled_seqs:
+                out.write(">{0}\n{1}\n".format(label, seq))
+        return path
+
+    def write_pyrad(self, loci, prefix = "temp-loci"):
+        path = self.get_test_path(prefix = prefix)
+        with open(path, "w") as out:
+            for locus in loci:
+                for label, seq in locus:
+                    out.write("{0}    {1}\n".format(label, seq))
+                out.write("//                  |\n")
+        return path
+
+    def get_phylip(self, data):
+        s = StringIO()
+        data.write_phylip(s)
+        return s.getvalue()
+
+
+class LociTriallelicTestCase(LociTestBase):
+
+    def get_fasta_path(self):
+        # Site 1 is A/G/T (triallelic); others are not.
+        return self.write_fasta([
+                ("a", "ACGA"),
+                ("b", "GCTA"),
+                ("c", "TCGA"),
+                ])
+
+    def get_pyrad_path(self):
+        # Locus 1: site 1 is A/G/T. Locus 2: site 1 is A/C/G.
+        return self.write_pyrad([
+                [(">a", "ACGA"), (">b", "GCTA"), (">c", "TCGA")],
+                [(">a", "AT"), (">b", "CT"), (">c", "GT")],
+                ])
+
+    def test_default_counts_but_keeps(self):
+        data = parsing.Loci.from_fastas([self.get_fasta_path()])
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(data.number_of_loci, 1)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                "a    ACGA\n"
+                "b    GCTA\n"
+                "c    TCGA\n")
+
+    def test_remove(self):
+        data = parsing.Loci.from_fastas([self.get_fasta_path()],
+                remove_triallelic_sites = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 1)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(self.get_phylip(data),
+                "3 3\n"
+                "a    CGA\n"
+                "b    CTA\n"
+                "c    CGA\n")
+
+    def test_binary(self):
+        data = parsing.Loci.from_fastas([self.get_fasta_path()],
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                "a    0000\n"
+                "b    2020\n"
+                "c    2000\n")
+
+    def test_remove_and_binary(self):
+        # Bug B3: currently raises IndexError.
+        data = parsing.Loci.from_fastas([self.get_fasta_path()],
+                remove_triallelic_sites = True,
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 1)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(self.get_phylip(data),
+                "3 3\n"
+                "a    000\n"
+                "b    020\n"
+                "c    000\n")
+
+    def test_pyrad_default(self):
+        data = parsing.Loci.from_pyrad(self.get_pyrad_path())
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_sites, 6)
+        self.assertEqual(self.get_phylip(data),
+                "3 6\n"
+                ">a    ACGA\n"
+                ">b    GCTA\n"
+                ">c    TCGA\n"
+                "\n"
+                "AT\n"
+                "CT\n"
+                "GT\n")
+
+    def test_pyrad_remove(self):
+        data = parsing.Loci.from_pyrad(self.get_pyrad_path(),
+                remove_triallelic_sites = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 2)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                ">a    CGA\n"
+                ">b    CTA\n"
+                ">c    CGA\n"
+                "\n"
+                "T\n"
+                "T\n"
+                "T\n")
+
+    def test_pyrad_binary(self):
+        # Locus 2 site 1: state0 A, state1 C; G is recoded to C.
+        data = parsing.Loci.from_pyrad(self.get_pyrad_path(),
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_sites, 6)
+        self.assertEqual(self.get_phylip(data),
+                "3 6\n"
+                ">a    0000\n"
+                ">b    2020\n"
+                ">c    2000\n"
+                "\n"
+                "00\n"
+                "20\n"
+                "20\n")
+
+    def test_pyrad_remove_and_binary(self):
+        # Bug B3: currently raises IndexError.
+        data = parsing.Loci.from_pyrad(self.get_pyrad_path(),
+                remove_triallelic_sites = True,
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 2)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 2)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                ">a    000\n"
+                ">b    020\n"
+                ">c    000\n"
+                "\n"
+                "0\n"
+                "0\n"
+                "0\n")
+
+
+class LociBinaryConversionTestCase(LociTestBase):
+
+    def test_ambiguity_codes(self):
+        # Column 1: R A G Y. state0 A and state1 G come from R.
+        #   R -> (A, G) -> one non-state0 state -> 1
+        #   A -> 0
+        #   G -> 2
+        #   Y -> (C, T) -> (G, G) -> two non-state0 states -> 2
+        # Column 2: A C A C -> 0 2 0 2
+        path = self.write_fasta([
+                ("a", "RA"),
+                ("b", "AC"),
+                ("c", "GA"),
+                ("d", "YC"),
+                ])
+        data = parsing.Loci.from_fastas([path], convert_to_binary = True)
+        # Column 1 has states A, C, G, T
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_sites, 2)
+        self.assertEqual(self.get_phylip(data),
+                "4 2\n"
+                "a    10\n"
+                "b    02\n"
+                "c    20\n"
+                "d    22\n")
+
+    def test_leading_missing_data(self):
+        # Column 1: ? C T -> ? 0 2
+        # Column 2: A A A -> 0 0 0
+        # Column 3: ? ? ? -> all missing, unchanged
+        # Column 4: - G A -> - 0 2
+        path = self.write_fasta([
+                ("a", "?A?-"),
+                ("b", "CA?G"),
+                ("c", "TA?A"),
+                ])
+        data = parsing.Loci.from_fastas([path], convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 0)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                "a    ?0?-\n"
+                "b    00?0\n"
+                "c    20?2\n")
+
+    def test_lower_case(self):
+        path = self.write_fasta([
+                ("a", "ac"),
+                ("b", "gc"),
+                ])
+        data = parsing.Loci.from_fastas([path])
+        self.assertEqual(self.get_phylip(data),
+                "2 2\n"
+                "a    AC\n"
+                "b    GC\n")
+        data = parsing.Loci.from_fastas([path], convert_to_binary = True)
+        self.assertEqual(self.get_phylip(data),
+                "2 2\n"
+                "a    00\n"
+                "b    20\n")
+
+    def test_nexus_binary_preamble(self):
+        path = self.write_fasta([
+                ("a", "AC"),
+                ("b", "GC"),
+                ])
+        data = parsing.Loci.from_fastas([path], convert_to_binary = True)
+        s = StringIO()
+        data.write_nexus(s)
+        self.assertEqual(s.getvalue(),
+                "#NEXUS\n"
+                "\n"
+                "BEGIN TAXA;\n"
+                "    DIMENSIONS NTAX=2;\n"
+                "    TAXLABELS\n"
+                "        a\n"
+                "        b\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN CHARACTERS;\n"
+                "    DIMENSIONS NCHAR=2;\n"
+                "    FORMAT DATATYPE=STANDARD SYMBOLS=\"012\" MISSING=? GAP=- INTERLEAVE=YES;\n"
+                "    MATRIX\n"
+                "        a    00\n"
+                "        b    20\n"
+                "    ;\n"
+                "END;\n")
+
+
+class LociBadSymbolTestCase(LociTestBase):
+
+    def test_n_not_missing_raises_every_time(self):
+        path1 = self.write_fasta([("a", "AN"), ("b", "AC")])
+        path2 = self.write_fasta([("a", "AN"), ("b", "AC")])
+        for path in (path1, path2):
+            with self.assertRaisesRegex(Exception, "more than two states"):
+                parsing.Loci.from_fastas([path], treat_n_as_missing = False)
+
+    def test_n_missing_then_not_missing(self):
+        path = self.write_fasta([("a", "AN"), ("b", "AC")])
+        data = parsing.Loci.from_fastas([path], treat_n_as_missing = True)
+        self.assertEqual(self.get_phylip(data),
+                "2 2\n"
+                "a    A?\n"
+                "b    AC\n")
+        del data
+        with self.assertRaisesRegex(Exception, "more than two states"):
+            parsing.Loci.from_fastas([path], treat_n_as_missing = False)
+
+    def test_other_three_state_symbols_raise(self):
+        for symbol in ("V", "H", "D", "B"):
+            path = self.write_fasta([("a", "A" + symbol), ("b", "AC")])
+            with self.assertRaisesRegex(Exception, "more than two states"):
+                parsing.Loci.from_fastas([path])
+
+    def test_unknown_symbol_raises_every_time(self):
+        path1 = self.write_fasta([("a", "AX"), ("b", "AC")])
+        path2 = self.write_fasta([("a", "AX"), ("b", "AC")])
+        for path in (path1, path2):
+            with self.assertRaises(KeyError):
+                parsing.Loci.from_fastas([path])
+
+    def test_good_then_bad_column(self):
+        # The same symbol set {A, C} parses fine, then a column adding N
+        # must still raise.
+        good = self.write_fasta([("a", "A"), ("b", "C")])
+        bad = self.write_fasta([("a", "A"), ("b", "C"), ("c", "N")])
+        data = parsing.Loci.from_fastas([good])
+        self.assertEqual(data.number_of_sites, 1)
+        del data
+        with self.assertRaisesRegex(Exception, "more than two states"):
+            parsing.Loci.from_fastas([bad])
+
+
+class LociPyradMissingColumnTestCase(LociTestBase):
+
+    def test_missing_columns_dropped(self):
+        # Column 1: A A T -> kept
+        # Column 2: ? ? ? -> dropped
+        # Column 3: - - - -> dropped
+        # Column 4: ? - ? -> dropped
+        # Column 5: C C - -> kept
+        # Column 6: G ? G -> kept
+        # Column 7: ? - A -> kept (one real base)
+        path = self.write_pyrad([
+                [(">a", "A?-?CG?"), (">b", "A?--C?-"), (">c", "T?-?-GA")],
+                ])
+        data = parsing.Loci.from_pyrad(path)
+        self.assertEqual(data.number_of_loci, 1)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(data.number_of_triallelic_sites_found, 0)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                ">a    ACG?\n"
+                ">b    AC?-\n"
+                ">c    T-GA\n")
+
+    def test_n_as_missing_columns_dropped(self):
+        # treat_n_as_missing defaults to True, so N/n become ? first.
+        # Column 1: A C A -> kept
+        # Column 2: N ? ? -> ? ? ? -> dropped
+        # Column 3: n N n -> ? ? ? -> dropped
+        # Column 4: ? - ? -> dropped
+        # Column 5: C n G -> C ? G -> kept
+        # Column 6: N A A -> ? A A -> kept
+        path = self.write_pyrad([
+                [(">a", "ANn?CN"), (">b", "C?N-nA"), (">c", "A?n?GA")],
+                ])
+        data = parsing.Loci.from_pyrad(path)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(data.number_of_triallelic_sites_found, 0)
+        self.assertEqual(self.get_phylip(data),
+                "3 3\n"
+                ">a    AC?\n"
+                ">b    C?A\n"
+                ">c    AGA\n")
+
+    def test_lower_case_n(self):
+        # Column 1: a g -> kept (written upper case)
+        # Column 2: n n -> ? ? -> dropped
+        # Column 3: c n -> c ? -> kept
+        path = self.write_pyrad([
+                [(">a", "anc"), (">b", "gnn")],
+                ])
+        data = parsing.Loci.from_pyrad(path)
+        self.assertEqual(data.number_of_sites, 2)
+        self.assertEqual(self.get_phylip(data),
+                "2 2\n"
+                ">a    AC\n"
+                ">b    G?\n")
+
+    def test_n_not_missing_raises(self):
+        # N expands to four states.
+        path = self.write_pyrad([
+                [(">a", "AN"), (">b", "AC")],
+                ])
+        with self.assertRaisesRegex(Exception, "more than two states"):
+            parsing.Loci.from_pyrad(path, treat_n_as_missing = False)
+
+    def get_triallelic_path(self):
+        # Column 1: A G T -> triallelic
+        # Column 2: ? - ? -> dropped
+        # Column 3: C T ? -> kept
+        # Column 4: G G G -> kept
+        return self.write_pyrad([
+                [(">a", "A?CG"), (">b", "G-TG"), (">c", "T??G")],
+                ])
+
+    def test_missing_and_triallelic_default(self):
+        data = parsing.Loci.from_pyrad(self.get_triallelic_path())
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(self.get_phylip(data),
+                "3 3\n"
+                ">a    ACG\n"
+                ">b    GTG\n"
+                ">c    T?G\n")
+
+    def test_missing_and_remove_triallelic(self):
+        data = parsing.Loci.from_pyrad(self.get_triallelic_path(),
+                remove_triallelic_sites = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 1)
+        self.assertEqual(data.number_of_sites, 2)
+        self.assertEqual(self.get_phylip(data),
+                "3 2\n"
+                ">a    CG\n"
+                ">b    TG\n"
+                ">c    ?G\n")
+
+    def test_missing_and_binary(self):
+        # Column 1: state0 A, state1 G; T recoded to G -> 0 2 2
+        # Column 3: C T ? -> 0 2 ?
+        # Column 4: G G G -> 0 0 0
+        data = parsing.Loci.from_pyrad(self.get_triallelic_path(),
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 0)
+        self.assertEqual(data.number_of_sites, 3)
+        self.assertEqual(self.get_phylip(data),
+                "3 3\n"
+                ">a    000\n"
+                ">b    220\n"
+                ">c    2?0\n")
+
+    def test_missing_and_remove_triallelic_and_binary(self):
+        data = parsing.Loci.from_pyrad(self.get_triallelic_path(),
+                remove_triallelic_sites = True,
+                convert_to_binary = True)
+        self.assertEqual(data.number_of_triallelic_sites_found, 1)
+        self.assertEqual(data.number_of_triallelic_sites_removed, 1)
+        self.assertEqual(data.number_of_sites, 2)
+        self.assertEqual(self.get_phylip(data),
+                "3 2\n"
+                ">a    00\n"
+                ">b    20\n"
+                ">c    ?0\n")
+
+
+class StubRng(object):
+    """
+    Stand-in for random.Random whose `sample` returns fixed indices.
+    """
+    def __init__(self, indices):
+        self.indices = list(indices)
+        self.calls = []
+
+    def sample(self, population, k):
+        self.calls.append((list(population), k))
+        assert k == len(self.indices)
+        return list(self.indices)
+
+
+class LociSamplingTestCase(LociTestBase):
+
+    def get_data(self):
+        # Four loci of lengths 1, 2, 3, 5; 'c' is only in locus index 1.
+        paths = [
+                self.write_fasta([("a", "A"), ("b", "C")]),
+                self.write_fasta([("a", "AC"), ("b", "AG"), ("c", "TT")]),
+                self.write_fasta([("a", "ACG"), ("b", "ACT")]),
+                self.write_fasta([("a", "ACGTA"), ("b", "TGCAA")]),
+                ]
+        return parsing.Loci.from_fastas(paths)
+
+    def test_unsampled(self):
+        data = self.get_data()
+        self.assertEqual(data.number_of_loci, 4)
+        self.assertEqual(data.number_of_sites, 11)
+        self.assertEqual(data.number_of_taxa, 3)
+
+    def test_sample_without_replacement(self):
+        data = self.get_data()
+        rng = StubRng([3, 0])
+        data.sample_loci(rng, 2, with_replacement = False)
+        self.assertEqual(rng.calls, [([0, 1, 2, 3], 2)])
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_sites, 6)
+        self.assertEqual(self.get_phylip(data),
+                "3 6\n"
+                "a    A\n"
+                "b    C\n"
+                "c    ?\n"
+                "\n"
+                "ACGTA\n"
+                "TGCAA\n"
+                "?????\n")
+
+        s = StringIO()
+        data.write_nexus_charset_block(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-1;\n"
+                "    CHARSET locus2=2-6;\n"
+                "END;\n")
+
+        s = StringIO()
+        data.write_nexus_charpartition(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARPARTITION loci =\n"
+                "        1: 1-1,\n"
+                "        2: 2-6;\n"
+                "END;\n")
+
+        s = StringIO()
+        data.write_nexus(s, include_charset_block = True)
+        self.assertEqual(s.getvalue(),
+                "#NEXUS\n"
+                "\n"
+                "BEGIN TAXA;\n"
+                "    DIMENSIONS NTAX=3;\n"
+                "    TAXLABELS\n"
+                "        a\n"
+                "        b\n"
+                "        c\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN CHARACTERS;\n"
+                "    DIMENSIONS NCHAR=6;\n"
+                "    FORMAT DATATYPE=DNA MISSING=? GAP=- INTERLEAVE=YES;\n"
+                "    MATRIX\n"
+                "        a    A\n"
+                "        b    C\n"
+                "        c    ?\n"
+                "\n"
+                "        a    ACGTA\n"
+                "        b    TGCAA\n"
+                "        c    ?????\n"
+                "    ;\n"
+                "END;\n"
+                "\n"
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-1;\n"
+                "    CHARSET locus2=2-6;\n"
+                "END;\n")
+
+    def test_write_fasta_files_sampled(self):
+        data = self.get_data()
+        data.sample_loci(StubRng([3, 0]), 2, with_replacement = False)
+        out_dir = self.get_test_subdir(prefix = "temp-fasta-dir")
+        table = StringIO()
+        data.write_fasta_files(out_dir, sample_table_stream = table)
+        for f in os.listdir(out_dir):
+            self.register_file(os.path.join(out_dir, f))
+        self.assertEqual(sorted(os.listdir(out_dir)),
+                ["pair-0-locus-0.fasta", "pair-0-locus-1.fasta"])
+        with open(os.path.join(out_dir, "pair-0-locus-0.fasta")) as f:
+            locus0 = f.read()
+        with open(os.path.join(out_dir, "pair-0-locus-1.fasta")) as f:
+            locus1 = f.read()
+        # Population names are the labels themselves (no delimiter), so
+        # populations sort as a, b, c.
+        self.assertEqual(locus0, ">a\nA\n>b\nC\n")
+        self.assertEqual(locus1, ">a\nACGTA\n>b\nTGCAA\n")
+
+    def test_clear_loci_samples(self):
+        data = self.get_data()
+        data.sample_loci(StubRng([3, 0]), 2, with_replacement = False)
+        data.clear_loci_samples()
+        self.assertEqual(data.number_of_loci, 4)
+        self.assertEqual(data.number_of_sites, 11)
+
+    def test_empty_sample_means_all_loci(self):
+        # An empty list of sample indices is treated as "no sampling":
+        # every locus is used.
+        data = self.get_data()
+        data.sample_loci(StubRng([]), 0, with_replacement = False)
+        self.assertEqual(data.number_of_loci, 4)
+        self.assertEqual(data.number_of_sites, 11)
+        self.assertEqual(self.get_phylip(data),
+                "3 11\n"
+                "a    A\n"
+                "b    C\n"
+                "c    ?\n"
+                "\n"
+                "AC\n"
+                "AG\n"
+                "TT\n"
+                "\n"
+                "ACG\n"
+                "ACT\n"
+                "???\n"
+                "\n"
+                "ACGTA\n"
+                "TGCAA\n"
+                "?????\n")
+        s = StringIO()
+        data.write_nexus_charset_block(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-1;\n"
+                "    CHARSET locus2=2-3;\n"
+                "    CHARSET locus3=4-6;\n"
+                "    CHARSET locus4=7-11;\n"
+                "END;\n")
+
+    def test_clone_of_unsampled_loci(self):
+        # Bug B1: clone() currently raises NameError.
+        data = self.get_data()
+        data.sample_loci(StubRng([3, 0]), 2, with_replacement = False)
+        rest = data.get_clone_of_unsampled_loci()
+        self.assertEqual(rest.number_of_loci, 2)
+        self.assertEqual(rest.number_of_sites, 5)
+        self.assertEqual(self.get_phylip(rest),
+                "3 5\n"
+                "a    AC\n"
+                "b    AG\n"
+                "c    TT\n"
+                "\n"
+                "ACG\n"
+                "ACT\n"
+                "???\n")
+        s = StringIO()
+        rest.write_nexus_charset_block(s)
+        self.assertEqual(s.getvalue(),
+                "BEGIN SETS;\n"
+                "    CHARSET locus1=1-2;\n"
+                "    CHARSET locus2=3-5;\n"
+                "END;\n")
+        # Original is unaffected
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(data.number_of_sites, 6)
+
+
+class LociSplitTestCase(LociTestBase):
+    # Bug B1: split_loci currently raises NameError (via clone()).
+
+    def get_paths(self):
+        # Four loci of lengths 1, 2, 3, 5; 'c' is only in locus index 1.
+        return [
+                self.write_fasta([("a", "A"), ("b", "C")]),
+                self.write_fasta([("a", "AC"), ("b", "AG"), ("c", "TT")]),
+                self.write_fasta([("a", "ACG"), ("b", "ACT")]),
+                self.write_fasta([("a", "ACGTA"), ("b", "TGCAA")]),
+                ]
+
+    def test_split_even(self):
+        data = parsing.Loci.from_fastas(self.get_paths())
+        rng = StubRng([3, 0])
+        set2 = data.split_loci(rng)
+        self.assertEqual(rng.calls, [([0, 1, 2, 3], 2)])
+        set1 = data
+        self.assertEqual(set1.number_of_loci, 2)
+        self.assertEqual(set2.number_of_loci, 2)
+        self.assertEqual(set1.number_of_sites, 6)
+        self.assertEqual(set2.number_of_sites, 5)
+        # Label buffer: 1 (label) + 4 (prefix) + 4 (suffix) + 4 = 13
+        self.assertEqual(self.get_phylip(set1),
+                "3 6\n"
+                "set1aset1    A\n"
+                "set1bset1    C\n"
+                "set1cset1    ?\n"
+                "\n"
+                "ACGTA\n"
+                "TGCAA\n"
+                "?????\n")
+        self.assertEqual(self.get_phylip(set2),
+                "3 5\n"
+                "set2aset2    AC\n"
+                "set2bset2    AG\n"
+                "set2cset2    TT\n"
+                "\n"
+                "ACG\n"
+                "ACT\n"
+                "???\n")
+
+    def test_split_odd(self):
+        data = parsing.Loci.from_fastas(self.get_paths()[:3])
+        rng = StubRng([2, 0])
+        set2 = data.split_loci(rng, auto_annotate_labels = False)
+        self.assertEqual(rng.calls, [([0, 1, 2], 2)])
+        self.assertEqual(data.number_of_loci, 2)
+        self.assertEqual(set2.number_of_loci, 1)
+        self.assertEqual(data.number_of_sites, 4)
+        self.assertEqual(set2.number_of_sites, 2)
+        self.assertEqual(self.get_phylip(data),
+                "3 4\n"
+                "a    A\n"
+                "b    C\n"
+                "c    ?\n"
+                "\n"
+                "ACG\n"
+                "ACT\n"
+                "???\n")
+        self.assertEqual(self.get_phylip(set2),
+                "3 2\n"
+                "a    AC\n"
+                "b    AG\n"
+                "c    TT\n")
+
+
+class LociTempFileLifetimeTestCase(LociTestBase):
+
+    def get_data(self):
+        path = self.write_fasta([("a", "ACGT"), ("b", "ACGA")])
+        return parsing.Loci.from_fastas([path])
+
+    expected_phylip = (
+            "2 4\n"
+            "a    ACGT\n"
+            "b    ACGA\n")
+
+    def test_single_object_removes_dir(self):
+        d = self.get_data()
+        base_dir = d._tempfs.base_dir
+        self.assertTrue(os.path.isdir(base_dir))
+        del d
+        gc.collect()
+        self.assertFalse(os.path.exists(base_dir))
+
+    def test_delete_original_clone_still_works(self):
+        # Bug B2 (also blocked by B1 until clone() is fixed).
+        d = self.get_data()
+        base_dir = d._tempfs.base_dir
+        c = d.clone()
+        del d
+        gc.collect()
+        self.assertTrue(os.path.isdir(base_dir))
+        self.assertEqual(self.get_phylip(c), self.expected_phylip)
+        del c
+        gc.collect()
+        self.assertFalse(os.path.exists(base_dir))
+
+    def test_delete_clone_original_still_works(self):
+        # Bug B2 (also blocked by B1 until clone() is fixed).
+        d = self.get_data()
+        base_dir = d._tempfs.base_dir
+        c = d.clone()
+        del c
+        gc.collect()
+        self.assertTrue(os.path.isdir(base_dir))
+        self.assertEqual(self.get_phylip(d), self.expected_phylip)
+        del d
+        gc.collect()
+        self.assertFalse(os.path.exists(base_dir))
 
 
 if __name__ == '__main__':
