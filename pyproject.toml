@@ -32,7 +32,7 @@ dependencies = [
 dynamic = ["version"]
 
 [tool.setuptools.packages.find]
-include = ["pycoevolity"]
+include = ["pycoevolity*"]
 
 [project.optional-dependencies]
 dev = [
@@ -76,6 +76,9 @@ addopts = "--cov --doctest-modules"
 
 [tool.setuptools]
 include-package-data = true
+
+[tool.setuptools.package-data]
+"pycoevolity.test" = ["data/*"]
 
 [tool.setuptools_scm]
 # This section must exist, even if empty

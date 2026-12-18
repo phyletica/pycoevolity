@@ -73,6 +73,11 @@ Bug fixes
 -   Fixing the error message in `Subset._set_value`, which referred to an
     undefined variable and so raised a `NameError` instead of reporting the
     invalid value.
+-   Fixing `pyproject.toml` to include the subpackages (`pycoevolity.cli`
+    and `pycoevolity.test`) and the test data files. They were only being
+    included in builds made from a git repository (via setuptools_scm); a
+    build from a source tree without git history omitted them, breaking the
+    command-line tools and the tests.
 
 
 Version 0.5
