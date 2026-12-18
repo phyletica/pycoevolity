@@ -9,3 +9,4 @@ setuptools*.zip
 .coverage
 .pytest_cache
 __pycache__
+/dev-env/bin/

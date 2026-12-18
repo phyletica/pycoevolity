@@ -22,3 +22,8 @@ dependencies:
   - scikit-learn
   - pandas>=1.2
   - pyyaml>=5.1
+  # For building ecoevolity with dev-env/install_ecoevolity.sh
+  - git
+  - cmake
+  - make
+  - cxx-compiler
