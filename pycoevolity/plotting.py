@@ -1034,10 +1034,9 @@ def plot_error_scatter_grid(
         cols_to_keep.append(est_upper_col)
     df = data_frame[cols_to_keep].copy()
 
-    df.sort_values(
+    df = df.sort_values(
         by = [true_val_col, id_col],
         ascending = [True, True],
-        inplace = True,
     )
 
     grid = sns.FacetGrid(
