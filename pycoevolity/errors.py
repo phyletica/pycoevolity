@@ -35,3 +35,7 @@ class SimulationStudyError(PycoevolityError):
 class OutputExistsError(PycoevolityError):
     def __init__(self, *args, **kwargs):
         PycoevolityError.__init__(self, *args, **kwargs)
+
+class NoSamplesError(PycoevolityError):
+    def __init__(self, *args, **kwargs):
+        PycoevolityError.__init__(self, *args, **kwargs)

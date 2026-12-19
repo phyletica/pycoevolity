@@ -13,6 +13,7 @@ except ImportError:
 import logging
 
 from pycoevolity import parsing
+from pycoevolity import errors
 from pycoevolity.test.support.pycoevolity_test_case import PycoevolityTestCase
 from pycoevolity.test.support import package_paths
 from pycoevolity.test import TestLevel
@@ -193,6 +194,72 @@ class GetDictFromSpreadsheetTestCase(PycoevolityTestCase):
                 s2.write('{0}\n'.format(sep.join([d[h][i] for h in header])))
         self.assertRaises(Exception, parsing.get_dict_from_spreadsheets,
                 [s1_path, s2_path], sep = sep)
+
+    def write_sheet(self, rows, header = ('a', 'b')):
+        path = self.get_test_path()
+        with open(path, 'w') as out:
+            if header:
+                out.write('\t'.join(header) + '\n')
+            for r in rows:
+                out.write('\t'.join(r) + '\n')
+        return path
+
+    def test_offset_leaving_no_rows_is_error(self):
+        # 3 data rows after the header
+        path = self.write_sheet([('1', '2'), ('3', '4'), ('5', '6')])
+        for offset in (3, 4, 100):
+            with self.subTest(offset = offset):
+                with self.assertRaises(errors.NoSamplesError) as cm:
+                    parsing.get_dict_from_spreadsheets([path], offset = offset)
+                msg = str(cm.exception)
+                self.assertIn(path, msg)
+                self.assertIn(str(offset), msg)
+
+    def test_offset_leaving_no_rows_in_any_sheet_is_error(self):
+        # The offset is applied to each sheet (3 and 2 data rows)
+        p1 = self.write_sheet([('1', '2'), ('3', '4'), ('5', '6')])
+        p2 = self.write_sheet([('7', '8'), ('9', '10')])
+        with self.assertRaises(errors.NoSamplesError) as cm:
+            parsing.get_dict_from_spreadsheets([p1, p2], offset = 3)
+        self.assertIn(p1, str(cm.exception))
+        self.assertIn(p2, str(cm.exception))
+        # Offset 2 leaves the last row of the first sheet
+        self.assertEqual(
+            parsing.get_dict_from_spreadsheets([p1, p2], offset = 2),
+            {'a': ['5'], 'b': ['6']})
+
+    def test_offset_leaving_one_row(self):
+        path = self.write_sheet([('1', '2'), ('3', '4'), ('5', '6')])
+        self.assertEqual(
+            parsing.get_dict_from_spreadsheets([path], offset = 2),
+            {'a': ['5'], 'b': ['6']})
+
+    def test_step_leaving_one_row(self):
+        # Rows 0 and 2 after an offset of 1 are rows 1 and 3; only row 1
+        # exists (rows are indexed from 0)
+        path = self.write_sheet([('1', '2'), ('3', '4'), ('5', '6')])
+        self.assertEqual(
+            parsing.get_dict_from_spreadsheets([path], offset = 1, step = 2),
+            {'a': ['3'], 'b': ['4']})
+
+    def test_offset_leaving_no_rows_without_header_is_error(self):
+        path = self.write_sheet([('1', '2'), ('3', '4')], header = None)
+        with self.assertRaises(errors.NoSamplesError):
+            parsing.get_dict_from_spreadsheets([path], header = ['a', 'b'],
+                offset = 2)
+        self.assertEqual(
+            parsing.get_dict_from_spreadsheets([path], header = ['a', 'b'],
+                offset = 1),
+            {'a': ['3'], 'b': ['4']})
+
+    def test_header_only_is_error(self):
+        path = self.write_sheet([])
+        with self.assertRaises(errors.NoSamplesError):
+            parsing.get_dict_from_spreadsheets([path])
+
+    def test_no_samples_error_is_pycoevolity_error(self):
+        self.assertTrue(issubclass(errors.NoSamplesError,
+            errors.PycoevolityError))
 
 class DictLineIterTestCase(unittest.TestCase):
 

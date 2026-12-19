@@ -26,7 +26,8 @@ Changes
         the comparisons of the inference configs are matched to those of
         the simulation configs by their population labels (as reported by
         `ecoevolity --dry-run`, which also checks the configs and data
-        before anything is simulated). simcoevolity's options
+        before anything is simulated), so inference configs can list their
+        comparisons in any order. simcoevolity's options
         (`--singleton-sample-probability`, `--locus-size`,
         `--max-one-variable-site-per-locus`, `--charsets`, `--nexus`, and
         the `--relax-*` options) are recorded in the JSON file and reused
@@ -37,7 +38,9 @@ Changes
         data sets in parallel, with a per-chain timeout (0 means none) and
         retries. Ctrl-C (or SIGTERM) stops it promptly, killing the running
         chains and recording the ones that finished in the JSON file, so a
-        rerun only runs the rest. The JSON file is written atomically.
+        rerun only runs the rest. The JSON file is written atomically. The
+        numbers of variable sites of each simulated data set are recorded
+        with the population labels of their comparisons.
     -   `pyco-eco-sum-sims`: summarizes the results into a
         `results-summary.tsv.gz` table, with options for the credible-interval
         percentage, the model distance (partition distance, VI, or ARI),
@@ -151,6 +154,13 @@ Bug fixes
 -   In the R script of `pyco-sumevents`, the Bayes factor labels were
     sized in millimeters rather than points (`--bf-font-size 8` made 8 mm
     labels).
+-   A burn-in that removes every sample of a log now gives a clear error
+    (`NoSamplesError`, naming the files and the burn-in) instead of a bare
+    `StopIteration` from the spreadsheet parsing functions (e.g., in
+    `pyco-sumtimes` and `pyco-sumsizes`). `pyco-eco-sum-sims` checks each
+    state log first and reports a log that the burn-in (set with
+    `-b/--burnin` of `pyco-eco-prep-sims`) leaves with fewer than the 2
+    samples needed to summarize it.
 
 
 Version 0.5

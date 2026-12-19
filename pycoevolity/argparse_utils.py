@@ -107,13 +107,15 @@ def arg_is_nonnegative_float(i):
     return float(i)
 
 def arg_is_proportion(i):
+    msg = '{0!r} is not a number between 0 and 1'.format(i)
     try:
-        if (float(i) < 0.0) or (float(i) > 1.0):
-            raise
-    except:
-        msg = '{0!r} is not a non-negative real number'.format(i)
+        x = float(i)
+    except (TypeError, ValueError):
         raise argparse.ArgumentTypeError(msg)
-    return float(i)
+    # Written so that NaN (for which every comparison is false) is rejected
+    if not (0.0 <= x <= 1.0):
+        raise argparse.ArgumentTypeError(msg)
+    return x
 
 def arg_is_dir_or_new_dir(path):
     """

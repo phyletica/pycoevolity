@@ -93,6 +93,8 @@ def main(argv = None):
     json_path = os.path.abspath(args.json_path)
     json_dir = os.path.dirname(json_path)
     results = pycoevolity.fileio.load_json(json_path)
+    pycoevolity.ecoevolity.check_simulation_data_format(
+        results, path = json_path)
     rel_sim_files_dir = results["simulation_files_dir"]
     abs_sim_files_dir = os.path.abspath(
         os.path.join(json_dir, rel_sim_files_dir))
