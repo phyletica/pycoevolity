@@ -8,8 +8,41 @@ import decimal
 import fractions
 import logging
 
+import numpy as np
+
+from pycoevolity import errors
+
 _LOG = logging.getLogger(__name__)
 
+
+def bw_nrd0(samples):
+    """
+    Return the bandwidth for a Gaussian kernel density estimate of `samples`
+    by Silverman's rule of thumb, as computed by R's `stats::bw.nrd0`:
+
+        0.9 * min(sd, IQR / 1.34) * n^(-1/5)
+
+    where sd is the sample standard deviation and IQR the interquartile range
+    (from quantiles computed as by R's default, type 7). As in R, if that
+    minimum is zero, the standard deviation is used, then the absolute value
+    of the first sample, then 1.
+    """
+    x = np.asarray(samples, dtype = float)
+    n = len(x)
+    if n < 2:
+        raise errors.ArgumentError(
+                "At least 2 values are needed for a bandwidth; got {0}".format(
+                        n))
+    hi = np.std(x, ddof = 1)
+    q1, q3 = np.percentile(x, [25.0, 75.0])
+    lo = min(hi, (q3 - q1) / 1.34)
+    if not lo:
+        lo = hi
+        if not lo:
+            lo = abs(x[0])
+            if not lo:
+                lo = 1.0
+    return 0.9 * lo * n ** -0.2
 
 def potential_scale_reduction_factor(chains):
     """

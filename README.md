@@ -18,27 +18,23 @@ Installation
 Prerequisites
 -------------
 
-For some of the plots that pycoevolity produces, there is the option of using
-the
+Pycoevolity makes its plots with matplotlib.
+For some plots (`pyco-sumtimes`, `pyco-sumsizes`, and `pyco-sumevents`),
+there is also the option (`--use-r`) of writing an
+[R](https://www.r-project.org/)
+script that makes the plot with the
 [R](https://www.r-project.org/)
 packages
 [ggplot2](http://ggplot2.tidyverse.org/)
 and
 [ggridges](https://github.com/clauswilke/ggridges).
-So, if you want plotting by pycoevolity to be fully functional,
-and you don't already have
+Pycoevolity does not run these scripts; to run them, you'll need
 [R](https://www.r-project.org/)
-installed, you'll need to install it.
-Once
-[R](https://www.r-project.org/)
-is in place, you can install the necessary packages from the
+and these packages, which you can install from the
 [R](https://www.r-project.org/)
 prompt using:
 
     install.packages(c("ggplot2", "ggridges"))
-
-However, there are python (matplotlib) options for plotting, so the R packages
-are not required.
 
 Installing pycoevolity with pip
 -------------------------------

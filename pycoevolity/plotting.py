@@ -7,6 +7,7 @@ import numpy as np
 import scipy.stats as st
 import matplotlib.pyplot as plt
 import matplotlib
+import matplotlib.ticker
 import seaborn as sns
 import pandas as pd
 
@@ -1429,6 +1430,28 @@ def plot_violin(
                 **spag_kwargs,
             )
 
+def get_bayes_factor_labels(nevents_table):
+    """
+    Return labels for the Bayes factors of the numbers of events in
+    `nevents_table` (a `posterior.SumcoevolityNeventsTable`): each Bayes
+    factor to 3 significant digits, with its annotation ('>' or '<') if it
+    has one, and an empty string if it is missing. If there are no prior
+    probabilities, every label is "0".
+    """
+    nevents = nevents_table
+    if nevents.no_prior:
+        return ["0"] * nevents.number_of_elements
+    bfs = []
+    for bayes_factor in nevents.bayes_factors:
+        if bayes_factor is None:
+            bfs.append("")
+            continue
+        bfs.append("{:.3g}".format(bayes_factor))
+    for i, a in enumerate(nevents.bayes_factors_annotations):
+        if a:
+            bfs[i] = a + bfs[i]
+    return bfs
+
 def plot_num_events(
     ax,
     nevents_table,
@@ -1455,19 +1478,10 @@ def plot_num_events(
 
     max_prob = max(nevents.posterior_probs)
     prior_probs = [0.0] * nevents.number_of_elements
-    bfs = ["0"] * nevents.number_of_elements
+    bfs = get_bayes_factor_labels(nevents)
     if not nevents.no_prior:
         max_prob = max(nevents.posterior_probs + nevents.prior_probs)
         prior_probs = nevents.prior_probs
-        bfs = []
-        for bayes_factor in nevents.bayes_factors:
-            if bayes_factor is None:
-                bfs.append("")
-                continue
-            bfs.append("{:.3g}".format(bayes_factor))
-        for i, a in enumerate(nevents.bayes_factors_annotations):
-            if a:
-                bfs[i] = a + bfs[i]
 
     nevents_indices = [float(x) for x in range(nevents.number_of_elements)]
     if nevents.no_prior:
@@ -1688,7 +1702,7 @@ def plot_comparison_times(
     positions = range(1, len(heights) + 1)
     v = ax.violinplot(heights,
             positions = positions,
-            vert = False,
+            orientation = "horizontal",
             widths = 0.9,
             showmeans = False,
             showextrema = False,
@@ -1755,3 +1769,264 @@ def plot_comparison_times(
     if not y_label is None:
         ax.set_ylabel(y_label)
 
+
+
+def _gaussian_kde(grid, samples, bandwidth, chunk_size = 10000):
+    """
+    Return the Gaussian kernel density estimate of `samples` (with
+    `bandwidth`) at each point of `grid`, computed exactly. Samples are
+    processed in chunks to limit memory use.
+    """
+    grid = np.asarray(grid, dtype = float)
+    samples = np.asarray(samples, dtype = float)
+    totals = np.zeros(len(grid))
+    for start in range(0, len(samples), chunk_size):
+        chunk = samples[start:start + chunk_size]
+        z = (grid[:, np.newaxis] - chunk[np.newaxis, :]) / bandwidth
+        totals += np.exp(-0.5 * z * z).sum(axis = 1)
+    return totals / (len(samples) * bandwidth * math.sqrt(2.0 * math.pi))
+
+def get_ridge_densities(samples,
+        n = 512,
+        x_range = None,
+        rel_min_height = 0.001):
+    """
+    Return the grid and the kernel density estimates for a ridge plot, as
+    computed by ggplot2's stat_density and ggridges' geom_density_ridges.
+
+    Every density is evaluated on one grid of `n` evenly spaced points
+    spanning the range of all `samples` combined; `x_range` (a pair of
+    values) widens the grid to include its values. Each density uses a
+    Gaussian kernel with the bandwidth from `stats.bw_nrd0` for its own
+    sample.
+
+    Points where a density is below `rel_min_height` times the maximum
+    density of all of the samples are set to NaN.
+
+    Returns a tuple: the grid (a numpy array) and a list of densities (numpy
+    arrays), one per sample.
+    """
+    arrays = [np.asarray(s, dtype = float) for s in samples]
+    if not arrays:
+        raise pycoevolity.errors.ArgumentError(
+                "No samples were given for the ridge plot")
+    bandwidths = [pycoevolity.stats.bw_nrd0(a) for a in arrays]
+    lower = min(a.min() for a in arrays)
+    upper = max(a.max() for a in arrays)
+    if x_range is not None:
+        lower = min(lower, min(x_range))
+        upper = max(upper, max(x_range))
+    grid = np.linspace(lower, upper, n)
+    densities = [_gaussian_kde(grid, a, bw)
+            for a, bw in zip(arrays, bandwidths)]
+    max_density = max(d.max() for d in densities)
+    min_height = rel_min_height * max_density
+    for d in densities:
+        d[d < min_height] = np.nan
+    return grid, densities
+
+def plot_ridges(
+    ax,
+    labels,
+    samples,
+    scale = 8,
+    rel_min_height = 0.001,
+    colors = None,
+    x_limits = None,
+    include_zero = False,
+    x_label = None,
+    y_label = None,
+    n = 512,
+    max_x_ticks = 5,
+):
+    """
+    Plot a ridgeline plot of the kernel densities of `samples` on `ax`, in the
+    style of ggridges' geom_density_ridges(stat = "density").
+
+    The first sample is in the top row. The tallest ridge is `scale` rows
+    tall, and the rest are scaled to match it. Densities are computed by
+    `get_ridge_densities` with `n` and `rel_min_height`; the grid includes
+    `x_limits` (or zero, if `include_zero` is true).
+
+    `x_limits` (a pair of values) sets the limits of the x axis (it does not
+    remove samples). Otherwise, the axis spans the grid plus 5% on each side,
+    starting at zero if `include_zero` is true.
+
+    The x axis has at most `max_x_ticks` intervals between ticks (about
+    that many ticks) at round values.
+
+    Returns a list with a (fill, line) tuple for each ridge, in the order of
+    `labels`.
+    """
+    if len(labels) != len(samples):
+        raise pycoevolity.errors.ArgumentError(
+                "The number of labels ({0}) does not match the number of "
+                "samples ({1})".format(len(labels), len(samples)))
+    if colors and (len(colors) != len(labels)):
+        raise pycoevolity.errors.ArgumentError(
+                "The number of colors ({0}) does not match the number of "
+                "ridges ({1})".format(len(colors), len(labels)))
+    if not colors:
+        colors = ["0.7"] * len(labels)
+
+    x_range = None
+    if x_limits:
+        x_range = tuple(x_limits)
+    elif include_zero:
+        x_range = (0.0, 0.0)
+    grid, densities = get_ridge_densities(samples,
+            n = n,
+            x_range = x_range,
+            rel_min_height = rel_min_height)
+    max_density = max(np.nanmax(d) for d in densities)
+
+    # ggplot2 line widths are in units of about 0.75 points.
+    line_width = 0.5 * (72.27 / 25.4) * 0.75
+    number_of_rows = len(labels)
+    ridges = []
+    top = number_of_rows - 1.0
+    for i, d in enumerate(densities):
+        baseline = float(number_of_rows - 1 - i)
+        y = baseline + (d / max_density * scale)
+        # Lower rows are drawn in front of higher ones, and each ridge's line
+        # is in front of its own fill.
+        fill = ax.fill_between(grid, baseline, y,
+                facecolor = colors[i],
+                edgecolor = "none",
+                linewidth = 0.0,
+                zorder = 2 + (2 * i))
+        line, = ax.plot(grid, y,
+                color = "black",
+                linewidth = line_width,
+                solid_capstyle = "butt",
+                zorder = 3 + (2 * i))
+        ridges.append((fill, line))
+        top = max(top, np.nanmax(y))
+
+    if x_limits:
+        ax.set_xlim(*sorted(x_limits))
+    else:
+        lower = grid[0]
+        upper = grid[-1]
+        padding = 0.05 * (upper - lower)
+        if padding <= 0.0:
+            padding = 0.5
+        lower -= padding
+        upper += padding
+        if include_zero:
+            lower = 0.0
+        ax.set_xlim(lower, upper)
+    y_padding = 0.01 * top
+    ax.set_ylim(-y_padding, top + y_padding)
+
+    # About 5 x-axis ticks at round values, like ggplot2; the default number
+    # of ticks makes long labels (e.g., 0.0005) overlap.
+    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(
+            nbins = max_x_ticks,
+            steps = [1, 2, 2.5, 5, 10]))
+
+    positions = [float(number_of_rows - 1 - i) for i in range(number_of_rows)]
+    ax.set_yticks(positions)
+    ax.set_yticklabels(labels)
+    for t in ax.get_yticklabels():
+        t.set_verticalalignment("bottom")
+
+    # Mimic ggplot2's theme_minimal
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.tick_params(length = 0)
+    ax.grid(True, color = "0.92", linewidth = 0.8)
+    ax.set_axisbelow(True)
+
+    if not x_label is None:
+        ax.set_xlabel(x_label)
+    if not y_label is None:
+        ax.set_ylabel(y_label)
+    return ridges
+
+def plot_population_sizes(
+    ax,
+    posterior_sample,
+    label_map = {},
+    x_label = None,
+    y_label = None,
+    populations_to_ignore = [],
+    relative = False,
+    x_limits = None,
+):
+    """
+    Plot violin plots of the population sizes in `posterior_sample` on `ax`,
+    with the mean (white dot) and 95% equal-tailed interval (black line) of
+    each. If `relative` is true, plot the sizes of the ancestral populations
+    relative to the mean size of their descendants.
+    """
+    posterior = posterior_sample
+    if relative:
+        labels, sizes = posterior.get_labels_and_relative_sizes(
+                label_map = label_map,
+                populations_to_ignore = populations_to_ignore)
+    else:
+        labels, sizes = posterior.get_labels_and_sizes(
+                label_map = label_map,
+                populations_to_ignore = populations_to_ignore)
+
+    positions = range(1, len(sizes) + 1)
+    v = ax.violinplot(sizes,
+            positions = positions,
+            orientation = "horizontal",
+            widths = 0.9,
+            showmeans = False,
+            showextrema = False,
+            showmedians = False,
+            points = 100,
+            bw_method = None,
+            )
+
+    colors = ["gray"] * len(labels)
+    for i in range(len(v["bodies"])):
+        v["bodies"][i].set_alpha(1)
+        v["bodies"][i].set_facecolor(colors[i])
+        v["bodies"][i].set_edgecolor(colors[i])
+
+    means = []
+    ci_lower = []
+    ci_upper = []
+    for sample in sizes:
+        summary = pycoevolity.stats.get_summary(sample)
+        means.append(summary["mean"])
+        ci_lower.append(summary["qi_95"][0])
+        ci_upper.append(summary["qi_95"][1])
+    ax.hlines(positions, ci_lower, ci_upper,
+            colors = "black",
+            linestyle = "solid",
+            zorder = 100)
+    ax.scatter(ci_lower, positions,
+            marker = "|",
+            color = "black",
+            s = 120,
+            zorder = 200,
+            )
+    ax.scatter(ci_upper, positions,
+            marker = "|",
+            color = "black",
+            s = 120,
+            zorder = 200,
+            )
+    ax.scatter(means, positions,
+            marker = ".",
+            color = "white",
+            s = 50,
+            zorder = 300,
+            )
+
+    if x_limits:
+        xlims = sorted(x_limits)
+        ax.set_xlim(xlims[0], xlims[1])
+
+    ax.yaxis.set_ticks(list(positions))
+    ax.set_yticklabels(labels)
+
+    if not x_label is None:
+        ax.set_xlabel(x_label)
+    if not y_label is None:
+        ax.set_ylabel(y_label)
