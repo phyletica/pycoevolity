@@ -13,7 +13,12 @@ import pycoevolity
 
 def main(argv = sys.argv, write_method = "write_nexus"):
     pycoevolity.write_splash(sys.stderr)
-    parser = argparse.ArgumentParser()
+    output_format = {'write_nexus': 'NEXUS', 'write_phylip': 'PHYLIP'}[write_method]
+    parser = argparse.ArgumentParser(
+            description = (
+                f'Convert FASTA files (one per locus) to a concatenated '
+                f'{output_format} alignment.'
+            ))
 
     parser.add_argument('fasta_paths',
             metavar = 'FASTA-FILE-PATH',

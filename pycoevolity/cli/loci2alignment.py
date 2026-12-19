@@ -13,7 +13,11 @@ import pycoevolity
 
 def main(argv = sys.argv, write_method = "write_nexus"):
     pycoevolity.write_splash(sys.stderr)
-    parser = argparse.ArgumentParser()
+    output_format = {'write_nexus': 'NEXUS', 'write_phylip': 'PHYLIP'}[write_method]
+    parser = argparse.ArgumentParser(
+            description = (
+                f'Convert an ipyrad loci file to a {output_format} alignment.'
+            ))
 
     parser.add_argument('loci_path',
             metavar = 'IPYRAD-LOCI-FILE-PATH',

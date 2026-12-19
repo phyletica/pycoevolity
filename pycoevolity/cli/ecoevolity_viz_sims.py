@@ -20,6 +20,10 @@ def parse_cli_args(
     row_title_template_default = "{row_name}",
 ):
     parser = argparse.ArgumentParser(
+        description = (
+            'Plot the results of a simulation study from the '
+            'results-summary.tsv.gz table created by pyco-eco-sum-sims.'
+        ),
         formatter_class = pycoevolity.argparse_utils.SmartDefaultsHelpFormatter,
     )
 
@@ -77,7 +81,7 @@ def parse_cli_args(
             'If you are not sure, you can check the values in the '
             '\'simulation_config\' and \'inference_config\' columns of the '
             'results-summary.tsv.gz file; your labels should match the labels '
-            'in these columns.'
+            'in these columns. '
             'Note, you need to quote config labels that have spaces. '
             'This option can be used multiple times to specify multiple '
             'statistical comparisons.'
@@ -114,7 +118,7 @@ def parse_cli_args(
         type = pycoevolity.argparse_utils.arg_is_proportion,
         default = 0.95,
         help = (
-            'Credibility level to use when plotting then number of events.'
+            'Credibility level to use when plotting the number of events.'
         ),
     )
     parser.add_argument(
@@ -124,7 +128,7 @@ def parse_cli_args(
         help = (
             'The maximum value for the potential scale reduction factor. '
             'Any parameters with a value greater than this for a simulation '
-            'replicate will be highlighted to indicate poor MCMC mixing.'
+            'replicate will be highlighted to indicate poor MCMC mixing. '
             'Note, this argument is only used if multiple MCMC chains were '
             'run on each simulated data set.'
         ),
@@ -146,7 +150,7 @@ def parse_cli_args(
         help = (
             'The height of each plot. Adjusting this is useful for changing '
             'the relative size of text on the plots (e.g., increase the plot '
-            'height to decrease the size of the text.'
+            'height to decrease the size of the text).'
         ),
     )
     parser.add_argument(
@@ -156,7 +160,7 @@ def parse_cli_args(
         help = (
             'The height of each violin plot. Adjusting this is useful for '
             'changing the relative size of text on violin plots (e.g., '
-            'increase the plot height to decrease the size of the text.'
+            'increase the plot height to decrease the size of the text).'
         ),
     )
     parser.add_argument(
@@ -171,7 +175,7 @@ def parse_cli_args(
         type = str,
         default = 'notebook',
         help = (
-            'Value of \'context\' arguement passed to seaborn.sea_theme. '
+            'Value of \'context\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -182,7 +186,7 @@ def parse_cli_args(
         type = str,
         default = 'ticks',
         help = (
-            'Value of \'style\' arguement passed to seaborn.sea_theme. '
+            'Value of \'style\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -193,7 +197,7 @@ def parse_cli_args(
         type = str,
         default = 'colorblind',
         help = (
-            'Value of \'palette\' arguement passed to seaborn.sea_theme. '
+            'Value of \'palette\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -204,7 +208,7 @@ def parse_cli_args(
         type = str,
         default = 'sans-serif',
         help = (
-            'Value of \'font\' arguement passed to seaborn.sea_theme. '
+            'Value of \'font\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -215,7 +219,7 @@ def parse_cli_args(
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         default = 1.0,
         help = (
-            'Value of \'font-scale\' arguement passed to seaborn.sea_theme. '
+            'Value of \'font-scale\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'

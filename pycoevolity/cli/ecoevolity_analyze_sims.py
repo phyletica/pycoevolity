@@ -10,6 +10,13 @@ import pycoevolity
 
 def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
+            description = (
+                'Run the ecoevolity analyses recorded in a simulation-data '
+                'file created by pyco-eco-prep-sims. Finished analyses are '
+                'recorded in the file, so if the run is stopped, running '
+                'the same command again runs only the analyses that are '
+                'left. Summarize the results with pyco-eco-sum-sims.'
+            ),
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
     parser.add_argument(
@@ -28,8 +35,8 @@ def parse_cli_args(argv = None):
             'The directory in which ecoevolity\'s programs are '
             'installed. By default, ecoevolity\'s programs will be ' 
             'called without a path (i.e., the directory in which '
-            'they are installed need to be in your environment\'s '
-            'PATH variable.'
+            'they are installed needs to be in your environment\'s '
+            'PATH variable).'
         ),
     )
     parser.add_argument(

@@ -10,6 +10,13 @@ import pycoevolity
 
 def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
+        description = (
+            'Summarize the results of the ecoevolity analyses in a '
+            'simulation-data file (after running pyco-eco-analyze-sims) '
+            'into a results-summary.tsv.gz table, which is written to the '
+            'directory of the simulation-data file. Plot the results with '
+            'pyco-eco-viz-sims.'
+        ),
         formatter_class = pycoevolity.argparse_utils.SmartDefaultsHelpFormatter,
     )
 
