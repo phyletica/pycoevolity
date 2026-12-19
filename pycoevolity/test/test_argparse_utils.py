@@ -100,3 +100,32 @@ class TestIsPositiveInt:
     def test_string(self):
         with pytest.raises(ArgumentTypeError):
             argparse_utils.arg_is_positive_int('blah')
+
+class TestIsProportion:
+    @pytest.mark.parametrize("value, expected", [
+        ("0", 0.0),
+        ("1", 1.0),
+        ("0.5", 0.5),
+        ("1e-3", 0.001),
+        ("0.0", 0.0),
+        ("1.0", 1.0),
+    ])
+    def test_valid(self, value, expected):
+        returned = argparse_utils.arg_is_proportion(value)
+        assert isinstance(returned, float)
+        assert returned == expected
+
+    @pytest.mark.parametrize("value, message", [
+        ("-0.1", "'-0.1' is not a number between 0 and 1"),
+        ("1.5", "'1.5' is not a number between 0 and 1"),
+        ("x", "'x' is not a number between 0 and 1"),
+        ("nan", "'nan' is not a number between 0 and 1"),
+        ("NaN", "'NaN' is not a number between 0 and 1"),
+        ("inf", "'inf' is not a number between 0 and 1"),
+        ("-inf", "'-inf' is not a number between 0 and 1"),
+        ("", "'' is not a number between 0 and 1"),
+    ])
+    def test_invalid(self, value, message):
+        with pytest.raises(ArgumentTypeError) as excinfo:
+            argparse_utils.arg_is_proportion(value)
+        assert str(excinfo.value) == message

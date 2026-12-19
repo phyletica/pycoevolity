@@ -21,6 +21,10 @@ Most tests use the hand-made files in test/data/ecoevolity:
     the sizes of b1, b2, and the root of b1 are equal: 1 except the last
     sample (2). mutation rates, freq_1, and time_prior_parameter_0 are fixed.
 
+``hand-short-state-run-2.log``
+    The header and first three rows of ``hand-state-run-2.log`` (3 samples,
+    counting the first row), for tests of a burn-in that leaves no samples.
+
 ``hand-true-values.txt``
     True model (0, 1) (2 events), root_height_a1 = 2.5, root_height_b1 = 9,
     pop_size_a1 = 3, pop_size_a2 = 1, pop_size_root_a1 = 4, sizes of b = 1.5,
@@ -41,6 +45,7 @@ import os
 import io
 import math
 import gzip
+import json
 import random
 import shutil
 import threading
@@ -340,8 +345,190 @@ class ParsePopulationLabelsTestCase(unittest.TestCase):
             ecoevolity.parse_population_labels(out)
 
 
+def run_output(*blocks, number_of_comparisons = None, run_time = 3):
+    """
+    Build the output of an ecoevolity run (data summary and run time) from
+    (path, label lines, number of variable sites) for each comparison. A
+    `label lines` of None leaves out the label header, and a number of
+    variable sites of None leaves out its line.
+    """
+    if number_of_comparisons is None:
+        number_of_comparisons = len(blocks)
+    lines = [
+        "Configuring model...",
+        "",
+        "-" * 70,
+        f"Summary of data from {number_of_comparisons} comparisons:",
+    ]
+    for path, label_lines, num_var_sites in blocks:
+        num_pops = len(label_lines) if label_lines else 2
+        lines.extend([
+            f"    Summary of data from '{path}':",
+            "        Genotypes: haploid",
+            "        Markers are dominant? false",
+            f"        Number of populations: {num_pops}",
+            "        Number of sites: 500",
+        ])
+        if num_var_sites is not None:
+            lines.append(f"        Number of variable sites: {num_var_sites}")
+        lines.extend([
+            "        Number of patterns: 3",
+            "        Patterns folded? true",
+        ])
+        if label_lines is not None:
+            lines.append(
+                "        Population label (max # of alleles sampled):")
+            lines.extend(f"            {l}" for l in label_lines)
+    lines.extend([
+        "-" * 70,
+        "",
+        "Number of threads: 1",
+        "",
+        "Running MCMC...",
+        f"Runtime: {run_time} seconds.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+class ParseVariableSitesTestCase(unittest.TestCase):
+    """
+    Expected values are read by hand from the captured output and the
+    hand-written outputs.
+    """
+
+    def test_ecoevolity_stdout(self):
+        # The 'Summary of data' section of the captured run output of the
+        # YAML-data study (exp.yml): comp1 (c1sp1, c1sp2) has 500 variable
+        # sites, comp2 (c2sp1, c2sp2) 400, and comp3 (c3sp1, c3sp2) 300
+        with open(fixture_path("ecoevolity-stdout.txt")) as f:
+            out = f.read()
+        self.assertEqual(ecoevolity.parse_variable_sites(out), (
+            (("c1sp1", "c1sp2"), 500),
+            (("c2sp1", "c2sp2"), 400),
+            (("c3sp1", "c3sp2"), 300),
+        ))
+
+    def test_printed_order(self):
+        out = run_output(
+            ("a.yml", ["a1 (4)", "a2 (6)"], 41),
+            ("b.yml", ["b1 (4)", "b2 (4)"], 37),
+            ("s.yml", ["s1 (8)"], 5),
+        )
+        self.assertEqual(ecoevolity.parse_variable_sites(out), (
+            (("a1", "a2"), 41),
+            (("b1", "b2"), 37),
+            (("s1",), 5),
+        ))
+        # The same comparisons printed in another order
+        out = run_output(
+            ("s.yml", ["s1 (8)"], 5),
+            ("b.yml", ["b2 (4)", "b1 (4)"], 37),
+            ("a.yml", ["a1 (4)", "a2 (6)"], 41),
+        )
+        self.assertEqual(ecoevolity.parse_variable_sites(out), (
+            (("s1",), 5),
+            (("b2", "b1"), 37),
+            (("a1", "a2"), 41),
+        ))
+
+    def test_labels_with_spaces(self):
+        out = run_output(
+            ("x.nex", ["pop 1 (4)", "pop 2 (12)"], 0),
+            ("y.yml", ["y1 (3)", "y 2 z (3)"], 1234),
+        )
+        self.assertEqual(ecoevolity.parse_variable_sites(out), (
+            (("pop 1", "pop 2"), 0),
+            (("y1", "y 2 z"), 1234),
+        ))
+
+    def test_missing_labels_is_error(self):
+        out = run_output(
+            ("a.yml", ["a1 (4)", "a2 (4)"], 41),
+            ("b.yml", None, 37),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_variable_sites(out)
+
+    def test_missing_number_of_variable_sites_is_error(self):
+        out = run_output(
+            ("a.yml", ["a1 (4)", "a2 (4)"], 41),
+            ("b.yml", ["b1 (4)", "b2 (4)"], None),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_variable_sites(out)
+        out = run_output(
+            ("a.yml", ["a1 (4)", "a2 (4)"], None),
+            ("b.yml", ["b1 (4)", "b2 (4)"], None),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_variable_sites(out)
+
+    def test_no_summary_is_error(self):
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_variable_sites("Runtime: 3 seconds.\n")
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_variable_sites("")
+
+
 def completed(cmd, stdout = "", stderr = "", returncode = 0):
     return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+
+
+class RunEcoevolityMockedTestCase(PycoevolityTestCase):
+    """
+    run_ecoevolity with `pycoevolity.interop.run_cmd` mocked to return a
+    given stdout (and the state log not compressed, so no log is needed).
+    """
+
+    def setUp(self):
+        self.set_up()
+        self.out_dir = self.get_test_subdir(prefix = "output-")
+
+    def tearDown(self):
+        self.tear_down()
+
+    def run_mocked(self, stdout):
+        def fake_run_cmd(cmd, *args, **kw):
+            return completed(cmd, stdout = stdout, stderr = "some stderr")
+        with mock.patch("pycoevolity.interop.run_cmd",
+                side_effect = fake_run_cmd):
+            return ecoevolity.run_ecoevolity(
+                config_path = "infer.yml",
+                seed = 7,
+                output_dir = self.out_dir,
+                compress_log_path = False,
+                extra_returns = ("x", "y"),
+            )
+
+    def test_returns_variable_sites_with_labels(self):
+        # Read by hand from the captured output (see ParseVariableSitesTestCase)
+        with open(fixture_path("ecoevolity-stdout.txt")) as f:
+            out = f.read()
+        ret = self.run_mocked(out)
+        self.assertEqual(len(ret), 5)
+        run_time, variable_sites, state_log_path, x, y = ret
+        self.assertEqual(run_time, 0)
+        self.assertEqual(variable_sites, (
+            (("c1sp1", "c1sp2"), 500),
+            (("c2sp1", "c2sp2"), 400),
+            (("c3sp1", "c3sp2"), 300),
+        ))
+        self.assertEqual(state_log_path,
+            os.path.join(self.out_dir, "run-7-infer-state-run-1.log"))
+        self.assertEqual((x, y), ("x", "y"))
+
+    def test_unparsable_output_is_error(self):
+        # No population labels for the second comparison
+        out = run_output(
+            ("a.yml", ["a1 (4)", "a2 (4)"], 41),
+            ("b.yml", None, 37),
+        )
+        with self.assertRaises(errors.EcoevolityRunError) as cm:
+            self.run_mocked(out)
+        # The run's stdout and stderr are reported
+        self.assertIn("some stderr", str(cm.exception))
+        self.assertIn("Number of variable sites: 37", str(cm.exception))
 
 class GetPopulationLabelsMockedTestCase(unittest.TestCase):
     """
@@ -1041,6 +1228,10 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
         i = 2
         for tv in expected_tv:
             seed, rep = tv.split("-")[1:]
+            # No analysis has run yet
+            self.assertIn("variable_sites", reps[tv])
+            self.assertIsNone(reps[tv]["variable_sites"])
+            self.assertNotIn("numbers_of_variable_sites", reps[tv])
             analyses = reps[tv]["analyses"]
             self.assertEqual(list(analyses), ["i1.yml", "i2.yml"])
             for c in ("i1.yml", "i2.yml"):
@@ -1064,6 +1255,294 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
         ret1 = self.prepare(labels, rng_seed = 11)
         ret2 = self.prepare(labels, rng_seed = 11)
         self.assertEqual(ret1, ret2)
+
+
+class RunAnalysesOnSimsTestCase(unittest.TestCase):
+    """
+    run_analyses_on_sims with `run_ecoevolity` mocked, on simulation data
+    built by hand in the JSON format (as loaded, so chain seeds are strings).
+    The fake run_ecoevolity returns, for each replicate inference config,
+    the (labels, number of variable sites) pairs given in `self.counts`.
+    """
+
+    TV1 = "simulation-files/seed-1-simcoevolity-sim-0-true-values.txt.gz"
+    TV2 = "simulation-files/seed-1-simcoevolity-sim-1-true-values.txt.gz"
+    SIM = "../configs/sim.yml"
+
+    def setUp(self):
+        self.calls = []
+        self.lock = threading.Lock()
+        self.counts = {}
+
+    def analysis(self, rep_config, seeds, logged = False):
+        return {
+            "replicate_inference_config": rep_config,
+            "chains": {s: {
+                    "run_time": 1 if logged else None,
+                    "state_log_path": f"logs/run-{s}.log.gz" if logged else None,
+                } for s in seeds},
+            "sumcoevolity": {
+                "seed": 99,
+                "nevents_summary_path": None,
+                "model_summary_path": None,
+            },
+        }
+
+    def replicate(self, tag, variable_sites = None, i2_logged = False):
+        return {
+            "analyses": {
+                "../configs/i1.yml": self.analysis(
+                    f"simulation-files/{tag}-i1.yml", [f"{tag}1", f"{tag}2"]),
+                "../configs/i2.yml": self.analysis(
+                    f"simulation-files/{tag}-i2.yml", [f"{tag}3", f"{tag}4"],
+                    logged = i2_logged),
+            },
+            "variable_sites": variable_sites,
+        }
+
+    def fake_run_ecoevolity(self, **kwargs):
+        with self.lock:
+            self.calls.append(kwargs)
+        seed = kwargs["seed"]
+        return (5, self.counts[kwargs["config_path"]],
+            f"simulation-files/run-{seed}-state-run-1.log.gz",
+            *kwargs["extra_returns"])
+
+    def run_analyses(self, sim_data):
+        with mock.patch("pycoevolity.ecoevolity.run_ecoevolity",
+                side_effect = self.fake_run_ecoevolity):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return ecoevolity.run_analyses_on_sims(
+                    sim_data,
+                    working_dir = None,
+                    number_of_procs = 2,
+                    output_dir = "simulation-files",
+                )
+
+    @staticmethod
+    def json_format(pairs):
+        """The design's JSON format of (labels, count) pairs, by hand."""
+        return [{"population_labels": list(labels),
+                 "number_of_variable_sites": n} for labels, n in pairs]
+
+    @staticmethod
+    def as_json(value):
+        # As it would be written to (and read from) the JSON file
+        return json.loads(json.dumps(value))
+
+    def test_different_comparison_orders_are_accepted(self):
+        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37), (("s1",), 5))
+        # The same comparisons in another order, with the labels of one
+        # comparison in another order too
+        i2 = ((("s1",), 5), (("b2", "b1"), 37), (("a1", "a2"), 41))
+        # A second simulation with other counts
+        i1_r2 = ((("a1", "a2"), 3), (("b1", "b2"), 2), (("s1",), 1))
+        i2_r2 = ((("b1", "b2"), 2), (("a1", "a2"), 3), (("s1",), 1))
+        self.counts = {
+            "simulation-files/r1-i1.yml": i1,
+            "simulation-files/r1-i2.yml": i2,
+            "simulation-files/r2-i1.yml": i1_r2,
+            "simulation-files/r2-i2.yml": i2_r2,
+        }
+        sim_data = {self.SIM: {
+            self.TV1: self.replicate("r1"),
+            self.TV2: self.replicate("r2"),
+        }}
+        n = self.run_analyses(sim_data)
+        self.assertEqual(n, 8)
+        self.assertEqual(len(self.calls), 8)
+        for tv, first, second in ((self.TV1, i1, i2),
+                (self.TV2, i1_r2, i2_r2)):
+            rep = self.as_json(sim_data[self.SIM][tv])
+            self.assertNotIn("numbers_of_variable_sites", rep)
+            # The counts of the first analysis recorded, in its order
+            self.assertIn(rep["variable_sites"],
+                (self.json_format(first), self.json_format(second)))
+            for analysis in rep["analyses"].values():
+                for seed, chain in analysis["chains"].items():
+                    self.assertEqual(chain["run_time"], 5)
+                    self.assertEqual(chain["state_log_path"],
+                        f"simulation-files/run-{seed}-state-run-1.log.gz")
+
+    def test_entries_are_dicts_with_two_keys(self):
+        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        self.counts = {
+            "simulation-files/r1-i1.yml": i1,
+            "simulation-files/r1-i2.yml": i1,
+        }
+        sim_data = {self.SIM: {self.TV1: self.replicate("r1")}}
+        self.run_analyses(sim_data)
+        vs = sim_data[self.SIM][self.TV1]["variable_sites"]
+        self.assertIsInstance(vs, list)
+        self.assertEqual(len(vs), 2)
+        for entry in vs:
+            self.assertIsInstance(entry, dict)
+            self.assertEqual(set(entry),
+                {"population_labels", "number_of_variable_sites"})
+            self.assertIsInstance(entry["number_of_variable_sites"], int)
+        self.assertEqual(self.as_json(vs), self.json_format(i1))
+
+    def assert_mismatch_is_error(self, i1, i2, expected_in_message):
+        self.counts = {
+            "simulation-files/r1-i1.yml": i1,
+            "simulation-files/r1-i2.yml": i2,
+        }
+        sim_data = {self.SIM: {self.TV1: self.replicate("r1")}}
+        with self.assertRaises(errors.EcoevolityRunError) as cm:
+            self.run_analyses(sim_data)
+        msg = str(cm.exception)
+        self.assertIn(self.TV1, msg)
+        # The seed of one of the analyses
+        self.assertTrue(any(s in msg for s in ("r11", "r12", "r13", "r14")),
+            msg = msg)
+        for s in expected_in_message:
+            self.assertIn(s, msg)
+        return sim_data
+
+    def test_different_count_is_error(self):
+        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        i2 = ((("b1", "b2"), 38), (("a1", "a2"), 41))
+        self.assert_mismatch_is_error(i1, i2, ["37", "38", "b1", "b2"])
+
+    def test_different_labels_is_error(self):
+        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        i2 = ((("a1", "a2"), 41), (("b1", "b3"), 37))
+        self.assert_mismatch_is_error(i1, i2, ["b2", "b3"])
+
+    def test_different_number_of_comparisons_is_error(self):
+        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        i2 = ((("a1", "a2"), 41),)
+        self.assert_mismatch_is_error(i1, i2, ["b1", "b2", "37"])
+
+    def test_counts_recorded_by_a_previous_run(self):
+        # The chains of i2 finished in a previous run, which recorded the
+        # counts in its order; the remaining chains (of i1) report them in
+        # another order
+        recorded = [
+            {"population_labels": ["b2", "b1"], "number_of_variable_sites": 37},
+            {"population_labels": ["a1", "a2"], "number_of_variable_sites": 41},
+        ]
+        self.counts = {
+            "simulation-files/r1-i1.yml":
+                ((("a1", "a2"), 41), (("b1", "b2"), 37)),
+        }
+        sim_data = {self.SIM: {self.TV1: self.replicate("r1",
+            variable_sites = self.as_json(recorded), i2_logged = True)}}
+        self.assertEqual(self.run_analyses(sim_data), 2)
+        self.assertEqual(sorted(c["seed"] for c in self.calls), ["r11", "r12"])
+        self.assertEqual(
+            self.as_json(sim_data[self.SIM][self.TV1]["variable_sites"]),
+            recorded)
+
+    def test_counts_differing_from_a_previous_run_is_error(self):
+        recorded = [
+            {"population_labels": ["b2", "b1"], "number_of_variable_sites": 37},
+            {"population_labels": ["a1", "a2"], "number_of_variable_sites": 41},
+        ]
+        self.counts = {
+            "simulation-files/r1-i1.yml":
+                ((("a1", "a2"), 40), (("b1", "b2"), 37)),
+        }
+        sim_data = {self.SIM: {self.TV1: self.replicate("r1",
+            variable_sites = self.as_json(recorded), i2_logged = True)}}
+        with self.assertRaises(errors.EcoevolityRunError) as cm:
+            self.run_analyses(sim_data)
+        self.assertIn(self.TV1, str(cm.exception))
+        self.assertIn("40", str(cm.exception))
+        self.assertIn("41", str(cm.exception))
+        # The recorded counts are kept
+        self.assertEqual(
+            self.as_json(sim_data[self.SIM][self.TV1]["variable_sites"]),
+            recorded)
+
+
+class CheckSimulationDataFormatTestCase(unittest.TestCase):
+
+    def results(self, **rep_keys):
+        rep = {
+            "analyses": {"../configs/i1.yml": {
+                "replicate_inference_config": "simulation-files/r-i1.yml",
+                "chains": {"11": {"run_time": None, "state_log_path": None}},
+                "sumcoevolity": {"seed": 3, "nevents_summary_path": None,
+                    "model_summary_path": None},
+            }},
+        }
+        rep.update(rep_keys)
+        return {
+            "seeds": [1],
+            "simulation_configs": ["../configs/s1.yml", "../configs/s2.yml"],
+            "inference_configs": ["../configs/i1.yml"],
+            "number_of_chains": 1,
+            "burnin": 10,
+            "simcoevolity_options": {},
+            "simulation_files_dir": "simulation-files",
+            "simulations": {
+                "../configs/s1.yml": {
+                    "simulation-files/seed-1-simcoevolity-sim-0-true-values.txt.gz":
+                        {"analyses": {}, "variable_sites": None},
+                },
+                "../configs/s2.yml": {
+                    "simulation-files/seed-1-simcoevolity-sim-1-true-values.txt.gz":
+                        rep,
+                },
+            },
+        }
+
+    def test_new_format_is_accepted(self):
+        for vs in (None, [], [
+                {"population_labels": ["a1", "a2"],
+                 "number_of_variable_sites": 41}]):
+            with self.subTest(variable_sites = vs):
+                r = self.results(variable_sites = vs)
+                ecoevolity.check_simulation_data_format(r)
+                ecoevolity.check_simulation_data_format(r,
+                    path = "out/simulation-data.json")
+
+    def test_no_simulations_is_accepted(self):
+        r = self.results(variable_sites = None)
+        r["simulations"] = {}
+        ecoevolity.check_simulation_data_format(r)
+
+    def test_no_simcoevolity_options_is_error(self):
+        # Files written before the simcoevolity options were recorded,
+        # including ones with no simulations
+        path = os.path.join("some", "dir", "simulation-data.json")
+        for simulations in (None, {}):
+            with self.subTest(simulations = simulations):
+                r = self.results(variable_sites = None)
+                if simulations is not None:
+                    r["simulations"] = simulations
+                del r["simcoevolity_options"]
+                with self.assertRaises(errors.SimulationStudyError) as cm:
+                    ecoevolity.check_simulation_data_format(r, path = path)
+                msg = str(cm.exception)
+                self.assertIn(path, msg)
+                self.assertIn("pyco-eco-prep-sims", msg)
+
+    def test_old_format_is_error(self):
+        path = os.path.join("some", "dir", "simulation-data.json")
+        for vs in (None, [41, 37]):
+            with self.subTest(numbers_of_variable_sites = vs):
+                r = self.results(numbers_of_variable_sites = vs)
+                with self.assertRaises(errors.SimulationStudyError) as cm:
+                    ecoevolity.check_simulation_data_format(r, path = path)
+                msg = str(cm.exception)
+                self.assertIn(path, msg)
+                self.assertIn("pyco-eco-prep-sims", msg)
+                with self.assertRaises(errors.SimulationStudyError) as cm:
+                    ecoevolity.check_simulation_data_format(r)
+                self.assertIn("pyco-eco-prep-sims", str(cm.exception))
+
+    def test_both_keys_is_error(self):
+        r = self.results(numbers_of_variable_sites = None,
+            variable_sites = None)
+        with self.assertRaises(errors.SimulationStudyError):
+            ecoevolity.check_simulation_data_format(r)
+
+    def test_missing_variable_sites_is_error(self):
+        r = self.results()
+        with self.assertRaises(errors.SimulationStudyError):
+            ecoevolity.check_simulation_data_format(r, path = "x.json")
 
 
 class ParseSimIdTestCase(unittest.TestCase):
@@ -1190,7 +1669,12 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
             state_log_paths = HAND_LOGS,
             run_times = [10, 20],
             parameter_names = HAND_FREE_PARAMETERS,
-            numbers_of_variable_sites = [100, 200],
+            variable_sites = [
+                {"population_labels": ["a1", "a2"],
+                 "number_of_variable_sites": 100},
+                {"population_labels": ["b1", "b2"],
+                 "number_of_variable_sites": 200},
+            ],
             include_time_in_coal_units = False,
             burnin = 1,
         )
@@ -1208,6 +1692,120 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
         self.assertEqual(r["sample_size"], 8)
         self.assertEqual(r["n_var_sites_a1"], 100)
         self.assertEqual(r["n_var_sites_b1"], 200)
+
+    # The comparisons of the hand-made logs are a1 (pop_size_a1,
+    # pop_size_a2) and b1 (pop_size_b1, pop_size_b2), in that order
+
+    def test_variable_sites_in_other_order(self):
+        r = self.parse(variable_sites = [
+            {"population_labels": ["b1", "b2"],
+             "number_of_variable_sites": 200},
+            {"population_labels": ["a1", "a2"],
+             "number_of_variable_sites": 100},
+        ])
+        self.assertEqual(r["n_var_sites_a1"], 100)
+        self.assertEqual(r["n_var_sites_b1"], 200)
+
+    def test_labels_in_other_order_within_entry(self):
+        r = self.parse(variable_sites = [
+            {"population_labels": ["b2", "b1"],
+             "number_of_variable_sites": 7},
+            {"population_labels": ["a2", "a1"],
+             "number_of_variable_sites": 3},
+        ])
+        self.assertEqual(r["n_var_sites_a1"], 3)
+        self.assertEqual(r["n_var_sites_b1"], 7)
+
+    def test_no_variable_sites(self):
+        r = self.parse(variable_sites = None)
+        self.assertFalse(any(k.startswith("n_var_sites") for k in r))
+
+    def test_unmatched_comparison_is_error(self):
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            self.parse(variable_sites = [
+                {"population_labels": ["a1", "a2"],
+                 "number_of_variable_sites": 100},
+                {"population_labels": ["b1", "b3"],
+                 "number_of_variable_sites": 200},
+            ])
+        # Names the labels of the comparison with no match
+        self.assertIn("b1", str(cm.exception))
+        self.assertIn("b2", str(cm.exception))
+        with self.assertRaises(errors.SimulationStudyError):
+            # Only one of the labels
+            self.parse(variable_sites = [
+                {"population_labels": ["a1"],
+                 "number_of_variable_sites": 100},
+                {"population_labels": ["b1", "b2"],
+                 "number_of_variable_sites": 200},
+            ])
+
+    def test_different_number_of_entries_is_error(self):
+        entries = [
+            {"population_labels": ["a1", "a2"],
+             "number_of_variable_sites": 100},
+            {"population_labels": ["b1", "b2"],
+             "number_of_variable_sites": 200},
+            {"population_labels": ["c1", "c2"],
+             "number_of_variable_sites": 300},
+        ]
+        for vs in (entries[:1], entries[1:2], entries):
+            with self.subTest(variable_sites = vs):
+                with self.assertRaises(errors.SimulationStudyError):
+                    self.parse(variable_sites = vs)
+
+    def test_old_keyword_is_removed(self):
+        with self.assertRaises(TypeError):
+            self.parse(variable_sites = None,
+                numbers_of_variable_sites = [100, 200])
+
+    # Burn-in. Each hand-made log has 5 samples (data rows); the short log
+    # (hand-short-state-run-2.log) has the first 3 of hand-state-run-2.log.
+
+    def test_burnin_leaving_fewer_than_two_samples_is_error(self):
+        # The summary statistics (e.g., the ESS) need at least 2 samples per
+        # chain, so a burn-in leaving 0 or 1 samples in any log is an error.
+        short = fixture_path("hand-short-state-run-2.log")
+        for logs, burnin, bad_log, num_samples in (
+                ((HAND_LOGS[0], short), 2, short, 3),
+                ((HAND_LOGS[0], short), 3, short, 3),
+                # The logs are checked in order, so the first log that is
+                # too short is named
+                ((HAND_LOGS[0], short), 4, HAND_LOGS[0], 5),
+                ((short, HAND_LOGS[0]), 4, short, 3),
+                (HAND_LOGS, 4, HAND_LOGS[0], 5),
+                (HAND_LOGS, 5, HAND_LOGS[0], 5),
+                (HAND_LOGS, 9, HAND_LOGS[0], 5),
+                ((short,), 3, short, 3)):
+            with self.subTest(logs = logs, burnin = burnin):
+                with self.assertRaises(errors.SimulationStudyError) as cm:
+                    self.parse(state_log_paths = logs,
+                        run_times = [1] * len(logs),
+                        burnin = burnin)
+                msg = str(cm.exception)
+                self.assertIn(bad_log, msg)
+                self.assertRegex(msg, r"(?<![\d.])" + str(num_samples) + r"(?![\d.])")
+                self.assertRegex(msg, r"(?<![\d.])" + str(burnin) + r"(?![\d.])")
+                self.assertIn("--burnin", msg)
+                self.assertIn("pyco-eco-prep-sims", msg)
+
+    def test_burnin_leaving_samples_works(self):
+        # Burn-in of 3 leaves the last 2 samples of each chain:
+        # root_height_a1 3 4 | 7 8 -> mean 5.5
+        r = self.parse(burnin = 3)
+        self.assertEqual(r["sample_size"], 4)
+        self.assertAlmostEqual(r["mean_root_height_a1"], 5.5)
+
+    def test_burnin_leaving_two_samples_in_short_log_works(self):
+        # Burn-in of 1 leaves the last 4 samples of hand-state-run-1.log and
+        # the last 2 of the short log (rows 2-3 of hand-state-run-2.log):
+        # root_height_a1 1 2 3 4 | 5 6 -> mean 21 / 6 = 3.5
+        short = fixture_path("hand-short-state-run-2.log")
+        r = self.parse(state_log_paths = (HAND_LOGS[0], short),
+            run_times = [1, 1], burnin = 1)
+        self.assertEqual(r["sample_size"], 6)
+        self.assertAlmostEqual(r["mean_root_height_a1"], 3.5)
+
 
     def test_config_labels(self):
         r = self.parse(config_labels = {"sim.yml": "Sim", "infer.yml": "Infer"})
@@ -1329,6 +1927,55 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
             sum(t / (t + 1.0) for t in range(1, 9)) / 8.0)
         self.assertAlmostEqual(r["mean_coal_root_height_b1"], 13.25)
         # Event times in substitution units are still reported
+        self.assertAlmostEqual(r["mean_root_height_a1"], 4.5)
+
+
+class ParseSimRepResultsGzipTestCase(PycoevolityTestCase):
+    """The burn-in check of parse_sim_rep_results on gzipped logs."""
+
+    def setUp(self):
+        self.set_up()
+
+    def tearDown(self):
+        self.tear_down()
+
+    def gzip_copy(self, path):
+        gz_path = self.get_test_path(prefix = "state-") + ".log.gz"
+        with open(path, "rb") as src, gzip.open(gz_path, "wb") as dst:
+            dst.write(src.read())
+        self.register_file(gz_path)
+        return gz_path
+
+    def parse(self, logs, burnin):
+        return ecoevolity.parse_sim_rep_results(
+            sim_id = "1-0",
+            sim_config_name = "sim.yml",
+            inference_config_name = "infer.yml",
+            true_values = ecoevolity.parse_true_values(HAND_TRUE_VALUES),
+            state_log_paths = logs,
+            run_times = [1] * len(logs),
+            parameter_names = HAND_FREE_PARAMETERS,
+            include_time_in_coal_units = False,
+            burnin = burnin,
+        )
+
+    def test_gzipped_logs(self):
+        long_gz = self.gzip_copy(HAND_LOGS[0])
+        short_gz = self.gzip_copy(fixture_path("hand-short-state-run-2.log"))
+        # 5 and 3 samples
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            self.parse((long_gz, short_gz), 3)
+        self.assertIn(short_gz, str(cm.exception))
+        # A burn-in leaving 1 sample (fewer than the 2 needed)
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            self.parse((long_gz, short_gz), 2)
+        self.assertIn(short_gz, str(cm.exception))
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            self.parse((long_gz, self.gzip_copy(HAND_LOGS[1])), 5)
+        self.assertIn(long_gz, str(cm.exception))
+        # Burn-in of 1 leaves 8 samples (see ParseSimRepResultsTestCase)
+        r = self.parse((long_gz, self.gzip_copy(HAND_LOGS[1])), 1)
+        self.assertEqual(r["sample_size"], 8)
         self.assertAlmostEqual(r["mean_root_height_a1"], 4.5)
 
 

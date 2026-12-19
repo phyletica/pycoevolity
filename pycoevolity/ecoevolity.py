@@ -336,6 +336,7 @@ def run_ecoevolity(
     run_time = None
     try:
         run_time, num_var_sites = parse_info_from_output(result.stdout)
+        variable_sites = parse_variable_sites(result.stdout)
     except errors.EcoevolityRunError as e:
         raise errors.EcoevolityRunError(
             f"ERROR: could not parse stdout from ecoevolity run; "
@@ -359,7 +360,7 @@ def run_ecoevolity(
     if working_dir:
         state_log_path = os.path.relpath(state_log_path, working_dir)
 
-    return run_time, num_var_sites, state_log_path, *extra_returns
+    return run_time, variable_sites, state_log_path, *extra_returns
 
 _DATA_SUMMARY_PATTERN = re.compile(
     r'^Summary\s+of\s+data\s+from\s+(?P<num_comparisons>\d+)\s+comparisons?:$',
@@ -448,6 +449,29 @@ def parse_population_labels(output_str):
             )
         ret.append((b["path"], tuple(b["labels"])))
     return tuple(ret)
+
+def parse_variable_sites(output_str):
+    """
+    Parse the numbers of variable sites from the summary of the data that
+    ecoevolity writes to stdout (with `--dry-run` or during a normal run).
+
+    Returns a tuple with one `(labels, number_of_variable_sites)` pair per
+    comparison, in the order printed, where `labels` is the tuple of the
+    population labels of the comparison (from `parse_population_labels`), and
+    `number_of_variable_sites` is an int (from `parse_info_from_output`).
+
+    Raises EcoevolityRunError if the output cannot be parsed.
+    """
+    path_labels = parse_population_labels(output_str)
+    run_time, num_var_sites = parse_info_from_output(output_str)
+    if len(path_labels) != len(num_var_sites):
+        raise errors.EcoevolityRunError(
+            f"Found the population labels of {len(path_labels)} comparisons, "
+            f"but the numbers of variable sites of {len(num_var_sites)}, in "
+            f"this ecoevolity output:\n{output_str}\n"
+        )
+    return tuple((labels, n) for (path, labels), n in zip(
+        path_labels, num_var_sites))
 
 def get_population_labels(
     config_path,
@@ -805,7 +829,7 @@ def collect_prior_samples(
         label = "ecoevolity",
     )
     log_paths = [state_log_path
-        for run_time, num_var_sites, state_log_path in results]
+        for run_time, variable_sites, state_log_path in results]
     return log_paths
 
 def run_sumcoevolity(
@@ -1031,7 +1055,7 @@ def prepare_simulations(
             for true_val_path, inf_config_paths in true_val_config_paths:
                 ret[sim_config][true_val_path] = {}
                 ret[sim_config][true_val_path]["analyses"] = {}
-                ret[sim_config][true_val_path]["numbers_of_variable_sites"] = None
+                ret[sim_config][true_val_path]["variable_sites"] = None
                 for rep_inf_conf, orig_inf_conf in inf_config_paths:
                     assert not orig_inf_conf in ret[sim_config][true_val_path]["analyses"]
                     analysis = {}
@@ -1057,6 +1081,56 @@ def prepare_simulations(
                         "model_summary_path" : None,
                     }
     return ret
+
+def _variable_sites_by_labels(variable_sites):
+    """
+    Return a dict mapping the frozenset of population labels of each
+    comparison to its number of variable sites, from a list in the format of
+    the "variable_sites" of a simulated data set (dicts with
+    "population_labels" and "number_of_variable_sites").
+    """
+    return {
+        frozenset(v["population_labels"]) : v["number_of_variable_sites"]
+        for v in variable_sites
+    }
+
+def _format_variable_sites(variable_sites):
+    return ", ".join(
+        f"{'/'.join(v['population_labels'])}: {v['number_of_variable_sites']}"
+        for v in variable_sites
+    )
+
+def check_simulation_data_format(results, path = None):
+    """
+    Raise SimulationStudyError if the simulation data `results` (as loaded
+    from the JSON file written by `pyco-eco-prep-sims`) is in the format
+    written by development versions of pycoevolity before the numbers of
+    variable sites were recorded with the population labels of their
+    comparisons (i.e., if the file lacks the key "simcoevolity_options", or
+    any simulated data set has the key "numbers_of_variable_sites" or lacks
+    the key "variable_sites").
+    """
+    def is_old_format():
+        # Files written before the simcoevolity options were recorded
+        if not "simcoevolity_options" in results:
+            return True
+        for sim_config, sims in results.get("simulations", {}).items():
+            for true_vals_path, rep_data in sims.items():
+                if (("numbers_of_variable_sites" in rep_data) or
+                        (not "variable_sites" in rep_data)):
+                    return True
+        return False
+
+    if is_old_format():
+        file_str = "The simulation-data file"
+        if path:
+            file_str = f"The simulation-data file '{path}'"
+        raise errors.SimulationStudyError(
+            f"{file_str} was written by a development version of "
+            "pycoevolity whose simulation-data format is no longer "
+            "supported; the study needs to be prepared again with "
+            "pyco-eco-prep-sims"
+        )
 
 def run_analyses_on_sims(
     sim_data,
@@ -1112,19 +1186,29 @@ def run_analyses_on_sims(
         output_dir = out_dir
 
     def record(ret):
-        (run_time, n_var_sites, state_log_path,
+        (run_time, variable_sites, state_log_path,
             sim_config, true_path, inf_config, seed) = ret
         rep = sim_data[sim_config][true_path]
-        if rep["numbers_of_variable_sites"]:
-            if rep["numbers_of_variable_sites"] != n_var_sites:
-                raise errors.EcoevolityRunError(
-                    f"Numbers of variable sites ({n_var_sites}) from analysis "
-                    f"with seed {seed} of '{true_path}' do not match "
-                    f"those of other analyses "
-                    f"({rep['numbers_of_variable_sites']})"
-                )
+        new_var_sites = [
+            {
+                "population_labels" : list(labels),
+                "number_of_variable_sites" : n,
+            } for labels, n in variable_sites
+        ]
+        if rep["variable_sites"] is None:
+            rep["variable_sites"] = new_var_sites
         else:
-            rep["numbers_of_variable_sites"] = n_var_sites
+            # The comparisons of the analyses of a data set can be in
+            # different orders, so compare the counts by population labels
+            if (_variable_sites_by_labels(rep["variable_sites"]) !=
+                    _variable_sites_by_labels(new_var_sites)):
+                raise errors.EcoevolityRunError(
+                    f"Numbers of variable sites "
+                    f"({_format_variable_sites(new_var_sites)}) from "
+                    f"analysis with seed {seed} of '{true_path}' do not "
+                    f"match those of other analyses "
+                    f"({_format_variable_sites(rep['variable_sites'])})"
+                )
         chain = rep["analyses"][inf_config]["chains"][seed]
         assert not chain["state_log_path"]
         chain["run_time"] = run_time
@@ -1258,7 +1342,7 @@ def parse_sim_rep_results(
     state_log_paths,
     run_times,
     parameter_names,
-    numbers_of_variable_sites = None,
+    variable_sites = None,
     include_time_in_coal_units = True,
     burnin = 0,
     config_labels = None,
@@ -1272,6 +1356,18 @@ def parse_sim_rep_results(
             inference_config_name : inference_config_name,
         }
     nchains = len(state_log_paths)
+    # The summary statistics (e.g., the ESS) need at least 2 samples per chain
+    min_samples = 2
+    for log_path in state_log_paths:
+        nsamples = pycoevolity.parsing.data_line_count(log_path)
+        if (nsamples - burnin) < min_samples:
+            raise errors.SimulationStudyError(
+                f"The state log '{log_path}' has {nsamples} samples, so the "
+                f"burn-in of {burnin} samples leaves fewer than the "
+                f"{min_samples} samples per chain needed to summarize it; "
+                f"the burn-in was set with -b/--burnin of pyco-eco-prep-sims "
+                f"and is recorded in the simulation-data file"
+            )
     post_sample = pycoevolity.posterior.PosteriorSample(
         state_log_paths,
         burnin = burnin,
@@ -1311,15 +1407,29 @@ def parse_sim_rep_results(
             coal_key = "coal_root_height_{0}".format(comp_label)
             true_values[coal_key] = [t_coal]
 
-    if numbers_of_variable_sites:
-        if len(numbers_of_variable_sites) != post_sample.number_of_comparisons:
+    if variable_sites:
+        if len(variable_sites) != post_sample.number_of_comparisons:
             raise errors.SimulationStudyError(
                 f"Expected numbers of variable sites for "
                 f"{post_sample.number_of_comparisons} comparisons, but found "
-                f"{len(numbers_of_variable_sites)}"
+                f"{len(variable_sites)}"
             )
-        for i, n_var_sites in enumerate(numbers_of_variable_sites):
-            results[f"n_var_sites_{post_sample.height_labels[i]}"] = n_var_sites
+        # Match the counts to the comparisons of the posterior by their
+        # population labels (their orders can differ)
+        var_sites_by_labels = _variable_sites_by_labels(variable_sites)
+        for i in range(post_sample.number_of_comparisons):
+            labels = post_sample.tip_labels[i]
+            key = frozenset(labels)
+            if not key in var_sites_by_labels:
+                raise errors.SimulationStudyError(
+                    f"No number of variable sites for the comparison with "
+                    f"population labels {', '.join(labels)} (of state logs "
+                    f"{', '.join(state_log_paths)}); found numbers of "
+                    f"variable sites for "
+                    f"{_format_variable_sites(variable_sites)}"
+                )
+            results[f"n_var_sites_{post_sample.height_labels[i]}"] = (
+                var_sites_by_labels[key])
     
     true_model = tuple(int(true_values[h][0]) for h in post_sample.height_index_keys)
     true_model_p = post_sample.get_model_probability(true_model)
@@ -1579,6 +1689,7 @@ def parse_sim_results(
 ):
     results_dir = os.path.dirname(results_path)
     results = pycoevolity.fileio.load_json(results_path)
+    check_simulation_data_format(results, path = results_path)
     sim_configs = results["simulation_configs"]
     if not pycoevolity.fileio.file_names_are_unique(sim_configs):
         raise errors.SimulationStudyError(
@@ -1604,8 +1715,7 @@ def parse_sim_results(
             for true_vals_path, rep_data in sims.items():
                 true_vals_path = get_result_path(true_vals_path, results_dir)
                 true_values = parse_true_values(true_vals_path)
-                numbers_of_variable_sites = rep_data[
-                    "numbers_of_variable_sites"]
+                variable_sites = rep_data["variable_sites"]
                 sim_id = parse_sim_id(os.path.basename(true_vals_path))
                 if not parameter_names:
                     parameter_names = get_free_parameter_labels(
@@ -1647,7 +1757,7 @@ def parse_sim_results(
                                 log_paths,
                                 run_times,
                                 parameter_names,
-                                numbers_of_variable_sites,
+                                variable_sites,
                                 include_time_in_coal_units,
                                 burnin,
                                 config_labels,

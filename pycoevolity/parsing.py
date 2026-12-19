@@ -13,6 +13,7 @@ import weakref
 
 from pycoevolity.fileio import ReadFile
 from pycoevolity import tempfs
+from pycoevolity import errors
 import pycoevolity
 
 _LOG = logging.getLogger(__name__)
@@ -112,7 +113,14 @@ def get_dict_from_spreadsheets(
         offset = offset,
         step = step,
     )
-    row_dict = next(ss_iter)
+    try:
+        row_dict = next(ss_iter)
+    except StopIteration:
+        raise errors.NoSamplesError(
+            f"No rows of data remain in the spreadsheets "
+            f"({', '.join(str(s) for s in spreadsheets)}) after skipping "
+            f"the first {offset} rows (offset/burn-in) of each"
+        ) from None
     d = dict(zip(row_dict.keys(),
             [[row_dict[k]] for k in row_dict.keys()]))
     for row_dict in ss_iter:

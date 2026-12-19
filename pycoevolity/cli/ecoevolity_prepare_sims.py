@@ -369,6 +369,8 @@ def main(argv = None):
         json_path = args.append_to
         json_dir = os.path.abspath(os.path.dirname(json_path))
         results = pycoevolity.fileio.load_json(json_path)
+        pycoevolity.ecoevolity.check_simulation_data_format(
+            results, path = json_path)
         if seed in results["seeds"]:
             raise errors.SimulationStudyError(
                 f"Seed {seed} was already used; please use a different seed."
@@ -386,8 +388,7 @@ def main(argv = None):
         ]
         args.number_of_chains = results["number_of_chains"]
         args.burnin = results["burnin"]
-        simco_options = dict(SIMCOEVOLITY_OPTION_DEFAULTS)
-        simco_options.update(results.get("simcoevolity_options", {}))
+        simco_options = results["simcoevolity_options"]
         sim_files_dir = os.path.abspath(
             os.path.join(
                 json_dir,
