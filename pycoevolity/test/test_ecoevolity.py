@@ -1,8 +1,10 @@
 #! /usr/bin/env python
 
 """
-Tests of the parsing and summarizing functions in pycoevolity.ecoevolity that
-do not run ecoevolity's programs.
+Tests of the parsing, summarizing, and simulation-setup functions in
+pycoevolity.ecoevolity. Most do not run ecoevolity's programs (they mock
+`pycoevolity.interop.run_cmd` or the functions that run them); the few that
+do (GetPopulationLabelsTestCase) are skipped if the programs are not found.
 
 Most tests use the hand-made files in test/data/ecoevolity:
 
@@ -39,9 +41,13 @@ import os
 import io
 import math
 import gzip
+import random
 import shutil
+import threading
+import subprocess
 import contextlib
 import unittest
+from unittest import mock
 import logging
 
 from pycoevolity import ecoevolity
@@ -49,6 +55,10 @@ from pycoevolity import ecoevolity_config as eco_config
 from pycoevolity import errors
 from pycoevolity.test.support import package_paths
 from pycoevolity.test.support.pycoevolity_test_case import PycoevolityTestCase
+from pycoevolity.test.support.ecoevolity_utils import (
+    ECOEVOLITY_DIR,
+    requires_ecoevolity,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -162,59 +172,437 @@ class CleanUpEcoevolityOutputTestCase(PycoevolityTestCase):
         self.check_clean_up(d, "run-1-estate-")
 
 
-def comps(*paths):
-    return [{"comparison": {"path": p}} for p in paths]
+STUDY_CONFIG_DIR = os.path.join(FIXTURE_DIR, "study", "configs")
+
+# The population labels of the study's comparisons (test/data/ecoevolity/
+# study/data), read by hand from the data files: the YAML files list them as
+# 'population_labels'; the NEXUS files have sequences labeled, e.g.,
+# 'c1sp1_a' to 'c1sp1_d' and 'c1sp2_a' to 'c1sp2_d'.
+STUDY_LABELS = (
+    ("c1sp1", "c1sp2"),
+    ("c2sp1", "c2sp2"),
+    ("c3sp1", "c3sp2"),
+)
+
+
+class ParsePopulationLabelsTestCase(unittest.TestCase):
+    """
+    Expected values are read by hand from the 'Summary of data' sections of
+    the captured outputs.
+    """
+
+    def read(self, name):
+        with open(fixture_path(name)) as f:
+            return f.read()
+
+    def test_ecoevolity_stdout(self):
+        # The YAML-data study (exp.yml)
+        self.assertEqual(
+            ecoevolity.parse_population_labels(
+                self.read("ecoevolity-stdout.txt")),
+            (
+                ("../data/comp1.yml", ("c1sp1", "c1sp2")),
+                ("../data/comp2.yml", ("c2sp1", "c2sp2")),
+                ("../data/comp3.yml", ("c3sp1", "c3sp2")),
+            ))
+
+    def test_dry_run_stdout(self):
+        # The NEXUS-data study (nexus.yml)
+        self.assertEqual(
+            ecoevolity.parse_population_labels(
+                self.read("ecoevolity-dry-run-stdout.txt")),
+            (
+                ("../data/comp1.nex", ("c1sp1", "c1sp2")),
+                ("../data/comp2.nex", ("c2sp1", "c2sp2")),
+                ("../data/comp3.nex", ("c3sp1", "c3sp2")),
+            ))
+
+    def summary(self, *blocks, number_of_comparisons = None):
+        """
+        Build a data summary like ecoevolity's from (path, number of
+        populations, label lines) for each comparison.
+        """
+        if number_of_comparisons is None:
+            number_of_comparisons = len(blocks)
+        lines = [
+            "Configuring model...",
+            "",
+            "-" * 70,
+            f"Summary of data from {number_of_comparisons} comparisons:",
+        ]
+        for path, num_pops, label_lines in blocks:
+            lines.extend([
+                f"    Summary of data from '{path}':",
+                "        Genotypes: haploid",
+                "        Markers are dominant? false",
+                f"        Number of populations: {num_pops}",
+                "        Number of sites: 20",
+                "        Number of variable sites: 10",
+                "        Number of patterns: 3",
+                "        Patterns folded? true",
+            ])
+            if label_lines is not None:
+                lines.append(
+                    "        Population label (max # of alleles sampled):")
+                lines.extend(f"            {l}" for l in label_lines)
+        lines.extend([
+            "-" * 70,
+            "",
+            "Number of threads: 1",
+            "",
+        ])
+        return "\n".join(lines)
+
+    def test_labels_with_spaces(self):
+        out = self.summary(
+            ("data/a b.nex", 2, ["pop 1 (4)", "pop 2 (12)"]),
+            ("x.yml", 2, ["x1 (10)", "x 2 y (3)"]),
+        )
+        self.assertEqual(ecoevolity.parse_population_labels(out), (
+            ("data/a b.nex", ("pop 1", "pop 2")),
+            ("x.yml", ("x1", "x 2 y")),
+        ))
+
+    def test_single_population_comparison(self):
+        out = self.summary(
+            ("s.yml", 1, ["s1 (6)"]),
+            ("p.yml", 2, ["p1 (4)", "p2 (8)"]),
+        )
+        self.assertEqual(ecoevolity.parse_population_labels(out), (
+            ("s.yml", ("s1",)),
+            ("p.yml", ("p1", "p2")),
+        ))
+
+    def test_one_comparison(self):
+        out = self.summary(("s.yml", 1, ["s1 (6)"]))
+        self.assertEqual(ecoevolity.parse_population_labels(out),
+            (("s.yml", ("s1",)),))
+
+    def test_no_summary_is_error(self):
+        out = (
+            "Configuring model...\n"
+            "    Summary of data from 'a.yml':\n"
+            "        Number of populations: 1\n"
+            "        Population label (max # of alleles sampled):\n"
+            "            a1 (4)\n"
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+
+    def test_empty_output_is_error(self):
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels("")
+
+    def test_too_few_comparisons_is_error(self):
+        out = self.summary(
+            ("a.yml", 2, ["a1 (4)", "a2 (4)"]),
+            number_of_comparisons = 2,
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+
+    def test_too_many_comparisons_is_error(self):
+        out = self.summary(
+            ("a.yml", 2, ["a1 (4)", "a2 (4)"]),
+            ("b.yml", 2, ["b1 (4)", "b2 (4)"]),
+            number_of_comparisons = 1,
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+
+    def test_no_labels_is_error(self):
+        # No label header
+        out = self.summary(
+            ("a.yml", 2, ["a1 (4)", "a2 (4)"]),
+            ("b.yml", 2, None),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+        # A label header with no labels after it
+        out = self.summary(
+            ("a.yml", 2, ["a1 (4)", "a2 (4)"]),
+            ("b.yml", 2, []),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+
+    def test_wrong_number_of_labels_is_error(self):
+        out = self.summary(
+            ("a.yml", 2, ["a1 (4)", "a2 (4)"]),
+            ("b.yml", 2, ["b1 (4)"]),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+        out = self.summary(
+            ("a.yml", 1, ["a1 (4)", "a2 (4)"]),
+        )
+        with self.assertRaises(errors.EcoevolityRunError):
+            ecoevolity.parse_population_labels(out)
+
+
+def completed(cmd, stdout = "", stderr = "", returncode = 0):
+    return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+
+class GetPopulationLabelsMockedTestCase(unittest.TestCase):
+    """
+    `get_population_labels` with `pycoevolity.interop.run_cmd` mocked to
+    return the captured dry-run output of study/configs/nexus.yml (whose
+    data paths are '../data/comp<n>.nex').
+    """
+
+    def setUp(self):
+        with open(fixture_path("ecoevolity-dry-run-stdout.txt")) as f:
+            self.dry_run_stdout = f.read()
+        with open(fixture_path("ecoevolity-stdout.txt")) as f:
+            self.yaml_stdout = f.read()
+
+    def run_mocked(self, stdout, **kwargs):
+        calls = []
+        def fake_run_cmd(cmd, *args, **kw):
+            calls.append((list(cmd), args, kw))
+            return completed(cmd, stdout = stdout)
+        with mock.patch("pycoevolity.interop.run_cmd",
+                side_effect = fake_run_cmd):
+            labels = ecoevolity.get_population_labels(**kwargs)
+        return labels, calls
+
+    def test_command_defaults(self):
+        labels, calls = self.run_mocked(self.dry_run_stdout,
+            config_path = "nexus.yml",
+            working_dir = STUDY_CONFIG_DIR,
+        )
+        self.assertEqual(labels, STUDY_LABELS)
+        self.assertEqual(len(calls), 1)
+        cmd, args, kw = calls[0]
+        self.assertEqual(cmd, ["ecoevolity", "--dry-run", "nexus.yml"])
+        self.assertEqual(kw.get("cwd"), STUDY_CONFIG_DIR)
+
+    def test_command_with_options(self):
+        exe_dir = os.path.join(os.sep, "opt", "eco", "bin")
+        for relax, flags in (
+                ((True, False, False), ["--relax-constant-sites"]),
+                ((False, True, False), ["--relax-missing-sites"]),
+                ((False, False, True), ["--relax-triallelic-sites"]),
+                ((True, True, True), [
+                    "--relax-constant-sites",
+                    "--relax-missing-sites",
+                    "--relax-triallelic-sites",
+                ])):
+            with self.subTest(relax = relax):
+                labels, calls = self.run_mocked(self.dry_run_stdout,
+                    config_path = "nexus.yml",
+                    eco_exe_dir = exe_dir,
+                    working_dir = STUDY_CONFIG_DIR,
+                    relax_constant_sites = relax[0],
+                    relax_missing_sites = relax[1],
+                    relax_triallelic_sites = relax[2],
+                )
+                self.assertEqual(labels, STUDY_LABELS)
+                self.assertEqual(len(calls), 1)
+                cmd, args, kw = calls[0]
+                self.assertEqual(cmd, [
+                    os.path.join(exe_dir, "ecoevolity"),
+                    "--dry-run",
+                    *flags,
+                    "nexus.yml",
+                ])
+                self.assertEqual(kw.get("cwd"), STUDY_CONFIG_DIR)
+
+    def test_path_mismatch_is_error(self):
+        # The output of the YAML-data config (paths '../data/comp<n>.yml')
+        # does not match the data paths of nexus.yml
+        with self.assertRaises(errors.EcoevolityRunError):
+            self.run_mocked(self.yaml_stdout,
+                config_path = "nexus.yml",
+                working_dir = STUDY_CONFIG_DIR,
+            )
+
+    def test_path_order_mismatch_is_error(self):
+        # The same paths in a different order
+        swapped = self.dry_run_stdout.replace(
+            "'../data/comp1.nex'", "'TEMP'").replace(
+            "'../data/comp2.nex'", "'../data/comp1.nex'").replace(
+            "'TEMP'", "'../data/comp2.nex'")
+        self.assertNotEqual(swapped, self.dry_run_stdout)
+        with self.assertRaises(errors.EcoevolityRunError):
+            self.run_mocked(swapped,
+                config_path = "nexus.yml",
+                working_dir = STUDY_CONFIG_DIR,
+            )
+
+    def test_nonzero_exit_is_config_error(self):
+        # pycoevolity.interop.run_cmd raises CalledProcessError when the
+        # program exits with a non-zero status
+        def fake_run_cmd(cmd, *args, **kw):
+            raise subprocess.CalledProcessError(134, cmd,
+                output = "Configuring model...\n",
+                stderr = "EcoevolityMissingDataError: no data in a column\n")
+        with mock.patch("pycoevolity.interop.run_cmd",
+                side_effect = fake_run_cmd):
+            with self.assertRaises(errors.EcoevolityConfigError) as cm:
+                ecoevolity.get_population_labels(
+                    config_path = "nexus.yml",
+                    working_dir = STUDY_CONFIG_DIR,
+                )
+        msg = str(cm.exception)
+        self.assertIn("nexus.yml", msg)
+        self.assertIn("EcoevolityMissingDataError: no data in a column", msg)
+
+
+@requires_ecoevolity
+class GetPopulationLabelsTestCase(PycoevolityTestCase):
+    """
+    `get_population_labels` running ecoevolity (--dry-run writes no files,
+    so the study's configs are used in place).
+    """
+
+    def setUp(self):
+        self.set_up()
+
+    def tearDown(self):
+        self.tear_down()
+
+    def labels(self, config_path, **kwargs):
+        return ecoevolity.get_population_labels(config_path,
+            eco_exe_dir = ECOEVOLITY_DIR, **kwargs)
+
+    def test_yaml_config(self):
+        self.assertEqual(
+            self.labels(os.path.join(STUDY_CONFIG_DIR, "exp.yml")),
+            STUDY_LABELS)
+
+    def test_nexus_config(self):
+        self.assertEqual(
+            self.labels(os.path.join(STUDY_CONFIG_DIR, "nexus.yml")),
+            STUDY_LABELS)
+
+    def test_working_dir(self):
+        self.assertEqual(
+            self.labels("nexus.yml", working_dir = STUDY_CONFIG_DIR),
+            STUDY_LABELS)
+
+    def test_working_dir_with_config_in_other_dir(self):
+        # As prepare_simulations uses it: the config path is relative to the
+        # working directory, but the config is not in it
+        study_dir = os.path.dirname(STUDY_CONFIG_DIR)
+        self.assertEqual(
+            self.labels(os.path.join("configs", "exp.yml"),
+                working_dir = study_dir),
+            STUDY_LABELS)
+        data_dir = os.path.join(study_dir, "data")
+        self.assertEqual(
+            self.labels(os.path.join(os.pardir, "configs", "nexus.yml"),
+                working_dir = data_dir),
+            STUDY_LABELS)
+
+    def test_missing_column_needs_relax_missing_sites(self):
+        # Comparison 1 of missing.yml has a column with no data
+        config = os.path.join(STUDY_CONFIG_DIR, "missing.yml")
+        with self.assertRaises(errors.EcoevolityConfigError) as cm:
+            self.labels(config)
+        self.assertIn("missing.yml", str(cm.exception))
+        # ecoevolity's error message (written to stderr)
+        self.assertIn("have no data across all populations",
+            str(cm.exception))
+        self.assertEqual(
+            self.labels(config, relax_missing_sites = True),
+            STUDY_LABELS)
+
+    def test_missing_data_file_is_error(self):
+        config_dir = self.get_test_subdir(prefix = "configs-")
+        config_path = os.path.join(config_dir, "bad.yml")
+        with open(os.path.join(STUDY_CONFIG_DIR, "nexus.yml")) as f:
+            text = f.read()
+        self.assertIn('"../data/comp2.nex"', text)
+        with open(config_path, "w") as f:
+            f.write(text.replace('"../data/comp2.nex"',
+                '"does-not-exist.nex"'))
+        self.register_file(config_path)
+        with self.assertRaises(errors.EcoevolityConfigError) as cm:
+            self.labels(config_path)
+        self.assertIn("bad.yml", str(cm.exception))
+
 
 class GetComparisonMapTestCase(unittest.TestCase):
     """
-    simcoevolity names a simulated data file by prefixing the name of the
-    original file (e.g., 'a.yml' -> 'seed-1-simcoevolity-sim-0-a.yml'). The
-    map goes from inference-config comparison index to simulation-config
-    comparison index.
+    The map goes from inference-config comparison index to the index of the
+    simulation-config comparison with the same set of population labels.
     """
 
-    sim_prefix = "seed-1-simcoevolity-sim-0-"
-
-    def sim_comps(self, *names):
-        return comps(*(self.sim_prefix + n for n in names))
+    A = ("a1", "a2")
+    B = ("b1", "b2")
+    C = ("c1", "c2")
 
     def test_same_order(self):
-        m = ecoevolity.get_comparison_map(
-            self.sim_comps("a.yml", "b.yml"),
-            comps("../data/a.yml", "../data/b.yml"))
+        m = ecoevolity.get_comparison_map((self.A, self.B), (self.A, self.B))
         self.assertEqual(m, {0: 0, 1: 1})
 
     def test_different_order(self):
         m = ecoevolity.get_comparison_map(
-            self.sim_comps("a.yml", "b.yml", "c.yml"),
-            comps("c.yml", "a.yml", "b.yml"))
+            (self.A, self.B, self.C),
+            (self.C, self.A, self.B))
         self.assertEqual(m, {0: 2, 1: 0, 2: 1})
 
-    def test_one_name_ends_with_another(self):
-        # 'b.yml' must not match the simulated file for 'ab.yml'
+    def test_labels_in_different_order(self):
         m = ecoevolity.get_comparison_map(
-            self.sim_comps("ab.yml", "b.yml"),
-            comps("b.yml", "ab.yml"))
+            (("a1", "a2"), ("b1", "b2")),
+            (("b2", "b1"), ("a2", "a1")))
         self.assertEqual(m, {0: 1, 1: 0})
 
-    def test_unmatched_comparison_is_error(self):
-        with self.assertRaises(errors.PycoevolityError):
-            ecoevolity.get_comparison_map(
-                self.sim_comps("a.yml", "b.yml"),
-                comps("a.yml", "c.yml"))
+    def test_single_population_comparisons(self):
+        m = ecoevolity.get_comparison_map(
+            (("s1",), self.A, ("s2",)),
+            (("s2",), ("s1",), ("a2", "a1")))
+        self.assertEqual(m, {0: 2, 1: 0, 2: 1})
+
+    def test_lists(self):
+        # Lists of labels work too
+        m = ecoevolity.get_comparison_map(
+            [list(self.A), list(self.B)],
+            [list(self.B), list(self.A)])
+        self.assertEqual(m, {0: 1, 1: 0})
+
+    def assert_error(self, sim_labels, infer_labels, expected_in_message):
+        with self.assertRaises(errors.EcoevolityConfigError) as cm:
+            ecoevolity.get_comparison_map(sim_labels, infer_labels,
+                simulation_config = "sim-config.yml",
+                inference_config = "infer-config.yml")
+        msg = str(cm.exception)
+        for s in ("sim-config.yml", "infer-config.yml", *expected_in_message):
+            self.assertIn(s, msg)
+        # The config paths are optional
+        with self.assertRaises(errors.EcoevolityConfigError):
+            ecoevolity.get_comparison_map(sim_labels, infer_labels)
 
     def test_different_number_of_comparisons_is_error(self):
-        with self.assertRaises(errors.PycoevolityError):
-            ecoevolity.get_comparison_map(
-                self.sim_comps("a.yml", "b.yml"),
-                comps("a.yml"))
+        self.assert_error((self.A, self.B), (self.A,), ())
+        self.assert_error((self.A,), (self.A, self.B), ())
+
+    def test_unmatched_comparison_is_error(self):
+        self.assert_error((self.A, self.B), (self.A, self.C), ("c1", "c2"))
+
+    def test_subset_of_labels_does_not_match(self):
+        self.assert_error(
+            (("a1", "a2"), self.B),
+            (("a1",), self.B),
+            ("a1",))
+        self.assert_error(
+            (("a1",), self.B),
+            (("a1", "a2"), self.B),
+            ("a1", "a2"))
+
+    def test_inference_comparison_matching_two_is_error(self):
+        # Inference comparison 0 matches simulation comparisons 0 and 1
+        self.assert_error(
+            (("a1", "a2"), ("a2", "a1")),
+            (self.A, self.A),
+            ("a1", "a2"))
 
     def test_two_inference_comparisons_matching_one_is_error(self):
-        # Two data files with the same name in different directories
-        with self.assertRaises(errors.PycoevolityError):
-            ecoevolity.get_comparison_map(
-                self.sim_comps("a.yml", "b.yml"),
-                comps("x/a.yml", "y/a.yml"))
+        self.assert_error(
+            (self.A, self.B),
+            (("a1", "a2"), ("a2", "a1")),
+            ("a1", "a2"))
 
 
 class CreateSimConfigsTestCase(PycoevolityTestCase):
@@ -222,16 +610,10 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
     create_sim_configs writes a copy of each inference config next to the
     simulation config, named '<sim config name>-<inference config name>.yml',
     with each comparison's data path and data-format settings taken from the
-    matching comparison of the simulation config.
+    simulation comparison that `comparison_maps` maps it to. The simulated
+    files' names ('x.nex', 'y.nex') do not match the inference configs' data
+    files ('a.yml', 'b.yml').
     """
-
-    data_keys = (
-        "genotypes_are_diploid",
-        "markers_are_dominant",
-        "population_name_delimiter",
-        "population_name_is_prefix",
-        "constant_sites_removed",
-    )
 
     def setUp(self):
         self.set_up()
@@ -240,25 +622,29 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
         self.sim_path = os.path.join(self.sim_dir,
             "seed-1-simcoevolity-sim-0-config.yml")
         self.infer_path = os.path.join(self.infer_dir, "infer.yml")
-        sim_comp = lambda name, flag: {"comparison": {
+        self.infer2_path = os.path.join(self.infer_dir, "infer2.yml")
+        sim_comp = lambda name, flag, delim: {"comparison": {
             "path": f"seed-1-simcoevolity-sim-0-{name}",
             "ploidy": 2,
             "genotypes_are_diploid": flag,
             "markers_are_dominant": False,
-            "population_name_delimiter": "-",
+            "population_name_delimiter": delim,
             "population_name_is_prefix": True,
             "constant_sites_removed": flag,
             "equal_population_sizes": True,
         }}
         eco_config.write_yaml_config(
-            {"comparisons": [sim_comp("a.yml", True), sim_comp("b.yml", False)]},
+            {"comparisons": [
+                sim_comp("x.nex", True, " "),
+                sim_comp("y.nex", False, "_"),
+            ]},
             self.sim_path)
-        infer_comp = lambda name: {"comparison": {
+        infer_comp = lambda name, ploidy: {"comparison": {
             "path": f"../data/{name}",
-            "ploidy": 1,
+            "ploidy": ploidy,
             "genotypes_are_diploid": None,
             "markers_are_dominant": None,
-            "population_name_delimiter": " ",
+            "population_name_delimiter": "-",
             "population_name_is_prefix": False,
             "constant_sites_removed": None,
             "equal_population_sizes": False,
@@ -266,11 +652,15 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
         }}
         self.infer_config = {
             "event_time_prior": {"exponential_distribution": {"mean": 0.1}},
-            # inference order differs from the simulation order
-            "comparisons": [infer_comp("b.yml"), infer_comp("a.yml")],
+            "comparisons": [infer_comp("b.yml", 1), infer_comp("a.yml", 2)],
+        }
+        self.infer2_config = {
+            "event_time_prior": {"exponential_distribution": {"mean": 0.3}},
+            "comparisons": [infer_comp("a.yml", 2), infer_comp("b.yml", 1)],
         }
         eco_config.write_yaml_config(self.infer_config, self.infer_path)
-        for p in (self.sim_path, self.infer_path):
+        eco_config.write_yaml_config(self.infer2_config, self.infer2_path)
+        for p in (self.sim_path, self.infer_path, self.infer2_path):
             self.register_file(p)
 
     def tearDown(self):
@@ -279,30 +669,401 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
                 self.register_file(os.path.join(path, f))
         self.tear_down()
 
-    def test_create_sim_configs(self):
-        ret = ecoevolity.create_sim_configs(self.sim_path, [self.infer_path])
-        expected_path = os.path.join(self.sim_dir,
-            "seed-1-simcoevolity-sim-0-config-infer.yml")
-        self.assertEqual(ret, [(expected_path, self.infer_path)])
-        c = eco_config.get_yaml_config(expected_path)
-        self.assertEqual(c["event_time_prior"],
-            self.infer_config["event_time_prior"])
-        self.assertEqual(len(c["comparisons"]), 2)
-        # (inference comparison, simulated file, settings of simulated file)
-        for comp, name, flag in (
-                (c["comparisons"][0]["comparison"], "b.yml", False),
-                (c["comparisons"][1]["comparison"], "a.yml", True)):
+    def check_config(self, path, event_time_prior, expected_comps):
+        """
+        expected_comps: (simulated file, settings flag, delimiter, ploidy)
+        for each comparison of the written config.
+        """
+        c = eco_config.get_yaml_config(path)
+        self.assertEqual(c["event_time_prior"], event_time_prior)
+        self.assertEqual(len(c["comparisons"]), len(expected_comps))
+        for comp, (name, flag, delim, ploidy) in zip(
+                (x["comparison"] for x in c["comparisons"]), expected_comps):
             self.assertEqual(comp["path"], f"seed-1-simcoevolity-sim-0-{name}")
             self.assertEqual(comp["genotypes_are_diploid"], flag)
             self.assertEqual(comp["markers_are_dominant"], False)
-            self.assertEqual(comp["population_name_delimiter"], "-")
+            self.assertEqual(comp["population_name_delimiter"], delim)
             self.assertEqual(comp["population_name_is_prefix"], True)
             self.assertEqual(comp["constant_sites_removed"], flag)
             # Modeling settings come from the inference config
-            self.assertEqual(comp["ploidy"], 1)
+            self.assertEqual(comp["ploidy"], ploidy)
             self.assertEqual(comp["equal_population_sizes"], False)
             self.assertEqual(comp["parameters"],
                 {"freq_1": {"value": 0.5, "estimate": False}})
+
+    def test_create_sim_configs(self):
+        # infer.yml: b.yml matches y.nex (sim comparison 1) and a.yml
+        # matches x.nex (sim comparison 0)
+        ret = ecoevolity.create_sim_configs(self.sim_path, [self.infer_path],
+            comparison_maps = [{0: 1, 1: 0}])
+        expected_path = os.path.join(self.sim_dir,
+            "seed-1-simcoevolity-sim-0-config-infer.yml")
+        self.assertEqual(ret, [(expected_path, self.infer_path)])
+        self.check_config(expected_path,
+            self.infer_config["event_time_prior"], (
+                ("y.nex", False, "_", 1),
+                ("x.nex", True, " ", 2),
+            ))
+
+    def test_maps_are_used_not_file_names(self):
+        # The opposite matching (by map) from test_create_sim_configs
+        ecoevolity.create_sim_configs(self.sim_path, [self.infer_path],
+            comparison_maps = [{0: 0, 1: 1}])
+        self.check_config(
+            os.path.join(self.sim_dir,
+                "seed-1-simcoevolity-sim-0-config-infer.yml"),
+            self.infer_config["event_time_prior"], (
+                ("x.nex", True, " ", 1),
+                ("y.nex", False, "_", 2),
+            ))
+
+    def test_two_inference_configs(self):
+        ret = ecoevolity.create_sim_configs(self.sim_path,
+            [self.infer_path, self.infer2_path],
+            comparison_maps = [{0: 1, 1: 0}, {0: 0, 1: 1}])
+        expected1 = os.path.join(self.sim_dir,
+            "seed-1-simcoevolity-sim-0-config-infer.yml")
+        expected2 = os.path.join(self.sim_dir,
+            "seed-1-simcoevolity-sim-0-config-infer2.yml")
+        self.assertEqual(ret, [
+            (expected1, self.infer_path),
+            (expected2, self.infer2_path),
+        ])
+        self.check_config(expected1,
+            self.infer_config["event_time_prior"], (
+                ("y.nex", False, "_", 1),
+                ("x.nex", True, " ", 2),
+            ))
+        self.check_config(expected2,
+            self.infer2_config["event_time_prior"], (
+                ("x.nex", True, " ", 2),
+                ("y.nex", False, "_", 1),
+            ))
+
+
+class RunSimcoevolityCommandTestCase(PycoevolityTestCase):
+    """
+    The simcoevolity command line built by run_simcoevolity, with
+    `pycoevolity.interop.run_cmd` mocked to record the command and return a
+    failed run (so nothing after the run is needed).
+    """
+
+    def setUp(self):
+        self.set_up()
+        self.out_dir = self.get_test_subdir(prefix = "sims-")
+
+    def tearDown(self):
+        self.tear_down()
+
+    def command(self, **kwargs):
+        calls = []
+        def fake_run_cmd(cmd, *args, **kw):
+            calls.append(list(cmd))
+            return completed(cmd, stderr = "simcoevolity failed\n",
+                returncode = 1)
+        with mock.patch("pycoevolity.interop.run_cmd",
+                side_effect = fake_run_cmd):
+            with self.assertRaises(errors.EcoevolityRunError):
+                ecoevolity.run_simcoevolity(
+                    sim_config_path = "sim.yml",
+                    infer_config_paths = ["infer.yml"],
+                    seed = 7,
+                    output_dir = self.out_dir,
+                    number_of_replicates = 3,
+                    comparison_maps = [{0: 0}],
+                    eco_exe_dir = os.path.join(os.sep, "opt", "eco", "bin"),
+                    **kwargs)
+        self.assertEqual(len(calls), 1)
+        cmd = calls[0]
+        self.assertEqual(cmd[:5], [
+            os.path.join(os.sep, "opt", "eco", "bin", "simcoevolity"),
+            "--seed=7",
+            "--number-of-replicates=3",
+            f"--output-directory={self.out_dir}",
+            "--prefix=seed-7-",
+        ])
+        self.assertEqual(cmd[-1], "sim.yml")
+        # The optional options, in any order
+        return sorted(cmd[5:-1])
+
+    def test_defaults(self):
+        self.assertEqual(self.command(), [])
+
+    def test_singleton_sample_probability(self):
+        self.assertEqual(self.command(singleton_sample_prob = 0.25),
+            ["--singleton-sample-probability=0.25"])
+        # Zero is passed (it is not None)
+        self.assertEqual(self.command(singleton_sample_prob = 0.0),
+            ["--singleton-sample-probability=0.0"])
+
+    def test_locus_size(self):
+        self.assertEqual(
+            self.command(locus_size = 10, max_one_variable_site_per_locus = True),
+            ["--locus-size=10", "--max-one-variable-site-per-locus"])
+
+    def test_nexus_charsets(self):
+        self.assertEqual(
+            self.command(
+                output_nexus = True,
+                charsets = True,
+                max_one_variable_site_per_locus = True),
+            sorted([
+                "--nexus",
+                "--charsets",
+                "--max-one-variable-site-per-locus",
+            ]))
+
+    def test_relax_options(self):
+        self.assertEqual(self.command(relax_missing_sites = True),
+            ["--relax-missing-sites"])
+        self.assertEqual(
+            self.command(
+                relax_constant_sites = True,
+                relax_missing_sites = True,
+                relax_triallelic_sites = True),
+            sorted([
+                "--relax-constant-sites",
+                "--relax-missing-sites",
+                "--relax-triallelic-sites",
+            ]))
+
+    def test_all_options(self):
+        self.assertEqual(
+            self.command(
+                singleton_sample_prob = 0.5,
+                locus_size = 100,
+                max_one_variable_site_per_locus = True,
+                charsets = True,
+                relax_constant_sites = True,
+                relax_missing_sites = True,
+                relax_triallelic_sites = True,
+                output_nexus = True),
+            sorted([
+                "--singleton-sample-probability=0.5",
+                "--locus-size=100",
+                "--max-one-variable-site-per-locus",
+                "--charsets",
+                "--relax-constant-sites",
+                "--relax-missing-sites",
+                "--relax-triallelic-sites",
+                "--nexus",
+            ]))
+
+
+class PrepareSimulationsTestCase(PycoevolityTestCase):
+    """
+    prepare_simulations with `get_population_labels` and `run_simcoevolity`
+    mocked. The fake run_simcoevolity returns, for each replicate i of seed
+    s, the true-values path 'tv-<s>-<i>' and, for each inference config c,
+    the replicate config 'rep-<s>-<i>-<c>'.
+    """
+
+    A = ("a1", "a2")
+    B = ("b1", "b2")
+    C = ("c1", "c2")
+
+    def setUp(self):
+        self.set_up()
+        self.work_dir = self.get_test_subdir(prefix = "study-")
+        os.mkdir(os.path.join(self.work_dir, "sims"))
+        self.register_dir(os.path.join(self.work_dir, "sims"))
+        self.label_calls = []
+        self.sim_calls = []
+        self.lock = threading.Lock()
+
+    def tearDown(self):
+        self.tear_down()
+
+    def fake_get_population_labels(self, labels):
+        names = ("config_path", "eco_exe_dir", "working_dir",
+            "relax_constant_sites", "relax_missing_sites",
+            "relax_triallelic_sites")
+        def fake(*args, **kwargs):
+            kwargs = dict(kwargs)
+            kwargs.update(zip(names, args))
+            config_path = kwargs.pop("config_path")
+            with self.lock:
+                self.label_calls.append((config_path, kwargs))
+            if isinstance(labels[config_path], Exception):
+                raise labels[config_path]
+            return labels[config_path]
+        return fake
+
+    def fake_run_simcoevolity(self, **kwargs):
+        with self.lock:
+            self.sim_calls.append(kwargs)
+        seed = kwargs["seed"]
+        reps = []
+        for i in range(kwargs["number_of_replicates"]):
+            reps.append((f"tv-{seed}-{i}", tuple(
+                (f"rep-{seed}-{i}-{c}", c)
+                    for c in kwargs["infer_config_paths"])))
+        return (0, tuple(reps), *kwargs["extra_returns"])
+
+    def prepare(self, labels, rng_seed = 1, **kwargs):
+        args = dict(
+            rng = random.Random(rng_seed),
+            sim_configs = ["s1.yml"],
+            infer_configs = ["i1.yml", "i2.yml"],
+            output_dir = "sims",
+            working_dir = self.work_dir,
+            eco_exe_dir = os.path.join(os.sep, "opt", "eco", "bin"),
+            number_of_sims = 4,
+            number_of_procs = 2,
+            number_of_chains = 2,
+        )
+        args.update(kwargs)
+        with mock.patch("pycoevolity.ecoevolity.get_population_labels",
+                    side_effect = self.fake_get_population_labels(labels)), \
+                mock.patch("pycoevolity.ecoevolity.run_simcoevolity",
+                    side_effect = self.fake_run_simcoevolity):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return ecoevolity.prepare_simulations(**args)
+
+    def test_label_check_options(self):
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        for relax in ((False, False, False), (True, False, False),
+                (False, True, False), (False, False, True),
+                (True, True, True)):
+            with self.subTest(relax = relax):
+                self.label_calls = []
+                self.sim_calls = []
+                self.prepare(labels,
+                    relax_constant_sites = relax[0],
+                    relax_missing_sites = relax[1],
+                    relax_triallelic_sites = relax[2])
+                # Each config's labels are gotten once
+                self.assertEqual(
+                    sorted(c[0] for c in self.label_calls),
+                    ["i1.yml", "i2.yml", "s1.yml"])
+                for config_path, kwargs in self.label_calls:
+                    self.assertEqual(kwargs.get("eco_exe_dir"),
+                        os.path.join(os.sep, "opt", "eco", "bin"))
+                    self.assertEqual(kwargs.get("working_dir"), self.work_dir)
+                    self.assertEqual(
+                        kwargs.get("relax_constant_sites", False), relax[0])
+                    self.assertEqual(
+                        kwargs.get("relax_missing_sites", False), relax[1])
+                    self.assertEqual(
+                        kwargs.get("relax_triallelic_sites", False), relax[2])
+                # The relax options also reach simcoevolity
+                for kwargs in self.sim_calls:
+                    self.assertEqual(kwargs["relax_constant_sites"], relax[0])
+                    self.assertEqual(kwargs["relax_missing_sites"], relax[1])
+                    self.assertEqual(kwargs["relax_triallelic_sites"], relax[2])
+
+    def test_comparison_maps(self):
+        # Inference comparison index -> simulation comparison index, by hand:
+        # s1 (A, B, C) and s2 (C, A, B); i1 (B, A, C) and i2 (A, B, C); some
+        # labels are reversed within comparisons
+        labels = {
+            "s1.yml": (self.A, self.B, self.C),
+            "s2.yml": (self.C, ("a2", "a1"), self.B),
+            "i1.yml": (self.B, self.A, ("c2", "c1")),
+            "i2.yml": (self.A, self.B, self.C),
+        }
+        expected = {
+            "s1.yml": [{0: 1, 1: 0, 2: 2}, {0: 0, 1: 1, 2: 2}],
+            "s2.yml": [{0: 2, 1: 1, 2: 0}, {0: 1, 1: 2, 2: 0}],
+        }
+        self.prepare(labels, sim_configs = ["s1.yml", "s2.yml"])
+        self.assertEqual(
+            sorted(c[0] for c in self.label_calls),
+            ["i1.yml", "i2.yml", "s1.yml", "s2.yml"])
+        # 2 sim configs x 2 procs
+        self.assertEqual(len(self.sim_calls), 4)
+        for kwargs in self.sim_calls:
+            self.assertEqual(list(kwargs["infer_config_paths"]),
+                ["i1.yml", "i2.yml"])
+            self.assertEqual(list(kwargs["comparison_maps"]),
+                expected[kwargs["sim_config_path"]])
+
+    def test_label_mismatch_is_error_before_simulating(self):
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.C),
+        }
+        with self.assertRaises(errors.EcoevolityConfigError):
+            self.prepare(labels)
+        self.assertEqual(self.sim_calls, [])
+
+    def test_different_number_of_comparisons_is_error_before_simulating(self):
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A,),
+        }
+        with self.assertRaises(errors.EcoevolityConfigError):
+            self.prepare(labels)
+        self.assertEqual(self.sim_calls, [])
+
+    def test_label_error_is_raised_before_simulating(self):
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": errors.EcoevolityConfigError("bad data"),
+            "i2.yml": (self.A, self.B),
+        }
+        with self.assertRaises(errors.EcoevolityConfigError):
+            self.prepare(labels)
+        self.assertEqual(self.sim_calls, [])
+
+    def test_seeds(self):
+        # The label check does not draw from the rng, so the seeds are drawn
+        # as before, each with rng.randint(1, 2**31 - 1): one simcoevolity
+        # seed per process (number_of_sims = 4 over 2 processes, so 2
+        # replicates per seed); then, for each seed (in the order drawn),
+        # replicate (in the order simcoevolity returns them), and inference
+        # config, the seeds of the 2 chains followed by the (unused)
+        # sumcoevolity seed.
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        ret = self.prepare(labels, rng_seed = 2468)
+        r = random.Random(2468)
+        draws = [r.randint(1, 2**31 - 1) for _ in range(2 + (2 * 2 * 2 * 3))]
+        self.assertEqual(len(set(draws)), len(draws))
+        sim_seeds = draws[:2]
+        self.assertEqual(
+            sorted((k["seed"], k["number_of_replicates"])
+                for k in self.sim_calls),
+            sorted((s, 2) for s in sim_seeds))
+        self.assertEqual(list(ret), ["s1.yml"])
+        reps = ret["s1.yml"]
+        expected_tv = [f"tv-{s}-{i}" for s in sim_seeds for i in range(2)]
+        self.assertEqual(list(reps), expected_tv)
+        i = 2
+        for tv in expected_tv:
+            seed, rep = tv.split("-")[1:]
+            analyses = reps[tv]["analyses"]
+            self.assertEqual(list(analyses), ["i1.yml", "i2.yml"])
+            for c in ("i1.yml", "i2.yml"):
+                a = analyses[c]
+                self.assertEqual(a["replicate_inference_config"],
+                    f"rep-{seed}-{rep}-{c}")
+                self.assertEqual(list(a["chains"]), draws[i:i + 2])
+                for chain in a["chains"].values():
+                    self.assertEqual(chain,
+                        {"run_time": None, "state_log_path": None})
+                self.assertEqual(a["sumcoevolity"]["seed"], draws[i + 2])
+                i += 3
+        self.assertEqual(i, len(draws))
+
+    def test_same_seed_same_result(self):
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        ret1 = self.prepare(labels, rng_seed = 11)
+        ret2 = self.prepare(labels, rng_seed = 11)
+        self.assertEqual(ret1, ret2)
 
 
 class ParseSimIdTestCase(unittest.TestCase):

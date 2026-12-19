@@ -1,0 +1,256 @@
+======================================================================
+                              Ecoevolity
+                  Estimating evolutionary coevality
+       Version 1.1.2 (HEAD 9037561: 2026-12-14T09:17:01-06:00)
+======================================================================
+
+Seed: 1
+Using data in order to sample from the posterior distribution...
+Config path: nexus.yml
+Parsing config file...
+
+----------------------------------------------------------------------
+---
+event_model_prior:
+    dirichlet_process:
+        parameters:
+            concentration:
+                value: 1.5
+                estimate: true
+                prior:
+                    gamma_distribution:
+                        shape: 4
+                        scale: 0.5
+event_time_prior:
+    exponential_distribution:
+        mean:
+            value: 0.02
+            estimate: true
+            prior:
+                exponential_distribution:
+                    rate: 50
+mcmc_settings:
+    chain_length: 2000
+    sample_frequency: 20
+comparisons:
+- comparison:
+    path: ../data/comp1.nex
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: ' '
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10
+                    scale: 0.0005
+        root_relative_population_size:
+            value: 1
+            estimate: false
+        mutation_rate:
+            value: 1
+            estimate: false
+        freq_1:
+            value: 0.5
+            estimate: false
+    operators:
+        TimeSizeRateMixer:
+            weight: 0
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 0
+            scale: 0.1
+        RootPopulationSizeScaler:
+            weight: 1
+            scale: 0.1
+        LeafPopulationSizeScaler:
+            weight: 0
+            scale: 0.1
+        MutationRateScaler:
+            weight: 0
+            scale: 0.3
+        FreqMover:
+            weight: 0
+            window: 0.1
+        TimeRootSizeMixer:
+            weight: 0
+            scale: 0.05
+- comparison:
+    path: ../data/comp2.nex
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: ' '
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10
+                    scale: 0.0005
+        root_relative_population_size:
+            value: 1
+            estimate: false
+        mutation_rate:
+            value: 1
+            estimate: false
+        freq_1:
+            value: 0.5
+            estimate: false
+    operators:
+        TimeSizeRateMixer:
+            weight: 0
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 0
+            scale: 0.1
+        RootPopulationSizeScaler:
+            weight: 1
+            scale: 0.1
+        LeafPopulationSizeScaler:
+            weight: 0
+            scale: 0.1
+        MutationRateScaler:
+            weight: 0
+            scale: 0.3
+        FreqMover:
+            weight: 0
+            window: 0.1
+        TimeRootSizeMixer:
+            weight: 0
+            scale: 0.05
+- comparison:
+    path: ../data/comp3.nex
+    ploidy: 2
+    genotypes_are_diploid: false
+    markers_are_dominant: false
+    population_name_delimiter: ' '
+    population_name_is_prefix: true
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.005
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 10
+                    scale: 0.0005
+        root_relative_population_size:
+            value: 1
+            estimate: false
+        mutation_rate:
+            value: 1
+            estimate: false
+        freq_1:
+            value: 0.5
+            estimate: false
+    operators:
+        TimeSizeRateMixer:
+            weight: 0
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 0
+            scale: 0.1
+        RootPopulationSizeScaler:
+            weight: 1
+            scale: 0.1
+        LeafPopulationSizeScaler:
+            weight: 0
+            scale: 0.1
+        MutationRateScaler:
+            weight: 0
+            scale: 0.3
+        FreqMover:
+            weight: 0
+            window: 0.1
+        TimeRootSizeMixer:
+            weight: 0
+            scale: 0.05
+operator_settings:
+    auto_optimize: true
+    auto_optimize_delay: 100
+    operators:
+        ModelOperator:
+            weight: 10
+            number_of_auxiliary_categories: 4
+        ConcentrationScaler:
+            weight: 3
+            scale: 1
+        TimeSizeRateMixer:
+            weight: 6
+            scale: 0.1
+        TimeSizeRateScaler:
+            weight: 0
+            scale: 0.1
+        EventTimeScaler:
+            weight: 1
+            scale: 0.1
+        TimeRootSizeMixer:
+            weight: 6
+            scale: 0.05
+        TimePriorParameterScaler-0:
+            parameter_name: mean
+            weight: 3
+            scale: 0.5
+----------------------------------------------------------------------
+
+Configuring model...
+
+----------------------------------------------------------------------
+Summary of data from 3 comparisons:
+    Summary of data from '../data/comp1.nex':
+        Genotypes: haploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 200
+        Number of variable sites: 76
+        Number of patterns: 12
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c1sp1 (4)
+            c1sp2 (4)
+    Summary of data from '../data/comp2.nex':
+        Genotypes: haploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 200
+        Number of variable sites: 77
+        Number of patterns: 11
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c2sp1 (4)
+            c2sp2 (4)
+    Summary of data from '../data/comp3.nex':
+        Genotypes: haploid
+        Markers are dominant? false
+        Number of populations: 2
+        Number of sites: 200
+        Number of variable sites: 82
+        Number of patterns: 12
+        Patterns folded? true
+        Population label (max # of alleles sampled):
+            c3sp1 (4)
+            c3sp2 (4)
+----------------------------------------------------------------------
+
+Number of threads: 1

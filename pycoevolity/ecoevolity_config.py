@@ -1,11 +1,9 @@
 #!/usr/bin/env python
 
-import os
 import sys
 import copy
 import logging
 
-import yaml
 import numpy as np
 import scipy.stats as st
 
@@ -20,49 +18,6 @@ def get_yaml_config(path):
 
 def write_yaml_config(data, path):
     pycoevolity.fileio.write_yaml(data, path)
-
-def get_population_labels(yaml_config_path):
-    config = get_yaml_config(yaml_config_path)
-    labels = []
-    for comp in config["comparisons"]:
-        rel_data_path = comp["comparison"]["path"]
-        data_path = os.path.abspath(os.path.join(
-            os.path.dirname(yaml_config_path),
-            rel_data_path,
-        ))
-        unsupported_msg = (
-            f"Data file '{data_path}' (of config '{yaml_config_path}') "
-            "could not be read as a YAML-formatted ecoevolity allele-count "
-            "file{0}; only YAML-formatted data files are supported when "
-            "checking that configs share the same comparisons"
-        )
-        try:
-            data = pycoevolity.fileio.load_yaml(data_path)
-        except yaml.YAMLError as e:
-            raise errors.EcoevolityConfigError(
-                unsupported_msg.format(f" ({e})")) from e
-        except OSError as e:
-            raise errors.EcoevolityConfigError(
-                unsupported_msg.format(f" ({e})")) from e
-        if (not isinstance(data, dict)) or (not "population_labels" in data):
-            raise errors.EcoevolityConfigError(
-                unsupported_msg.format(" (no 'population_labels')"))
-        labels.append(tuple(data["population_labels"]))
-    return tuple(labels)
-
-def get_sorted_population_labels(yaml_config_path):
-    labels = get_population_labels(yaml_config_path)
-    sorted_labels = [sorted(labs) for labs in labels]
-    return tuple(sorted(sorted_labels))
-        
-def configs_share_comparisons(yaml_config_paths):
-    config_paths = list(yaml_config_paths)
-    pop_labels = get_sorted_population_labels(config_paths[0])
-    for i in range(1, len(config_paths)):
-        labels = get_sorted_population_labels(config_paths[i])
-        if labels != pop_labels:
-            return False
-    return True
 
 def get_value(setting):
     try:
