@@ -1,0 +1,8 @@
+---
+title: "fastas2fastas"
+description: "Rewrite FASTA files so they all contain the union of all sequence labels."
+---
+
+## Usage
+
+{{< cli-help fastas2fastas >}}

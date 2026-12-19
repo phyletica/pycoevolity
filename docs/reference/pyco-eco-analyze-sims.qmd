@@ -1,0 +1,8 @@
+---
+title: "pyco-eco-analyze-sims"
+description: "Run ecoevolity on the simulated data sets of a simulation study."
+---
+
+## Usage
+
+{{< cli-help pyco-eco-analyze-sims >}}

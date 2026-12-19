@@ -1,0 +1,55 @@
+---
+title: "Installation"
+---
+
+## Installing pycoevolity
+
+Pycoevolity requires Python 3.11 or newer. If you have
+[pip](https://pypi.org/project/pip/), you can install pycoevolity with:
+
+```bash
+pip install git+https://github.com/phyletica/pycoevolity.git@master
+```
+
+Alternatively, you can clone the repository and install from it:
+
+```bash
+git clone https://github.com/phyletica/pycoevolity.git
+cd pycoevolity
+pip install .
+```
+
+If the last command fails with a "permission denied" error, you can install
+within your home directory with `pip install . --user`. The command-line
+tools will then probably be installed to a `.local/bin` directory within your
+home directory, which you might need to add to your `PATH`.
+
+To check that the installation worked, try:
+
+```bash
+pyco-sumtimes --help
+```
+
+## Installing ecoevolity
+
+The `pyco-eco-*` tools run ecoevolity's programs (`ecoevolity` and
+`simcoevolity`), so you need ecoevolity installed to use them; see the
+[ecoevolity documentation](https://phyletica.org/ecoevolity/) for how to
+install it. By default, the tools expect ecoevolity's programs to be on your
+`PATH`; if they are not, tell the tools where they are with the
+`-e`/`--ecoevolity-dir` option.
+
+## Optional: R for some plots
+
+Pycoevolity makes its plots with matplotlib. For some plots
+(`pyco-sumtimes`, `pyco-sumsizes`, and `pyco-sumevents`), there is also the
+option (`--use-r`) of writing an [R](https://www.r-project.org/) script that
+makes the plot with the R packages
+[ggplot2](https://ggplot2.tidyverse.org/) and
+[ggridges](https://github.com/clauswilke/ggridges).
+Pycoevolity does not run these scripts; to run them, you will need R and
+these packages, which you can install from the R prompt with:
+
+```r
+install.packages(c("ggplot2", "ggridges"))
+```

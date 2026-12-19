@@ -1,0 +1,8 @@
+---
+title: "pyco-compare-partitions"
+description: "Compare set partitions (e.g., true versus estimated groupings)."
+---
+
+## Usage
+
+{{< cli-help pyco-compare-partitions >}}

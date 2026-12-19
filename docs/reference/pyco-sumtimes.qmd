@@ -1,0 +1,8 @@
+---
+title: "pyco-sumtimes"
+description: "Plot the posterior distributions of divergence times."
+---
+
+## Usage
+
+{{< cli-help pyco-sumtimes >}}

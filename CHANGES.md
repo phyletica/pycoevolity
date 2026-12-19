@@ -4,6 +4,10 @@ Version 0.6 (in development)
 Changes
 -------
 
+-   Adding a documentation website (source in `docs/`, built with Quarto),
+    with a command reference for every tool.
+-   Adding a description of each command-line tool to its `--help` output,
+    and fixing typos in the help text.
 -   Adding pyco-compare-partitions command-line tool to compare set
     partitions of the same elements.
     -   For each pair of partitions (or each partition versus a reference

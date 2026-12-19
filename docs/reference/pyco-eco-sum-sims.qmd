@@ -1,0 +1,8 @@
+---
+title: "pyco-eco-sum-sims"
+description: "Summarize the results of a simulation study into a table."
+---
+
+## Usage
+
+{{< cli-help pyco-eco-sum-sims >}}

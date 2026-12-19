@@ -1,0 +1,12 @@
+{
+  "hash": "91ff8919d126171c4457676f02c5e23d",
+  "result": {
+    "engine": "jupyter",
+    "markdown": "---\ntitle: \"Running a simulation study\"\njupyter: bash\n---\n\n<!--\nIncluded at the top of every tutorial that runs bash code. The bash kernel\nstarts an interactive shell, which picks up the shell-integration hooks of\nVTE-based terminals (e.g., GNOME Terminal); these print escape sequences into\ncell output and make cells fail. This hidden cell turns them off. It may\nitself fail (its own output can include the escape sequences), hence\n`error: true`.\n-->\n\n\n::: {.callout-note}\nThis tutorial is being written.\n:::\n\n<!--\nOutline (a scaled-down version of the ecoevolity-hyper-time simulation\nstudy, small enough to run in a few minutes):\n1. Study design: the simulation and inference configs.\n2. pyco-eco-prep-sims: simulating data sets; the JSON simulation-data file\n   and the directory layout.\n3. pyco-eco-analyze-sims: running the analyses; parallel processes,\n   timeouts and retries, stopping and resuming, running on a cluster.\n4. pyco-eco-sum-sims: the results-summary table and config labels.\n5. pyco-eco-viz-sims: the plots and how to read them.\n6. Adding more simulations with --append-to.\n-->\n\n",
+    "supporting": [
+      "simulation-study_files"
+    ],
+    "filters": [],
+    "includes": {}
+  }
+}

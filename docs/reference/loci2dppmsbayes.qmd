@@ -1,0 +1,8 @@
+---
+title: "loci2dppmsbayes"
+description: "Convert ipyrad loci files to dpp-msbayes format."
+---
+
+## Usage
+
+{{< cli-help loci2dppmsbayes >}}

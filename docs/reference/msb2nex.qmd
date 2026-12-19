@@ -1,0 +1,8 @@
+---
+title: "msb2nex"
+description: "Convert the alignments of an msBayes-like config file to NEXUS alignments."
+---
+
+## Usage
+
+{{< cli-help msb2nex >}}

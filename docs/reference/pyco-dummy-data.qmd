@@ -1,0 +1,8 @@
+---
+title: "pyco-dummy-data"
+description: "Generate dummy biallelic data files."
+---
+
+## Usage
+
+{{< cli-help pyco-dummy-data >}}

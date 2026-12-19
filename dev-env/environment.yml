@@ -22,6 +22,15 @@ dependencies:
   - scikit-learn
   - pandas>=1.2
   - pyyaml>=5.1
+  # For building the documentation website (docs/); Jupyter and the bash
+  # kernel run the tutorials' code
+  - quarto
+  - jupyter_core
+  - jupyter_client
+  - nbformat
+  - nbclient
+  - ipykernel
+  - bash_kernel
   # For building ecoevolity with dev-env/install_ecoevolity.sh
   - git
   - cmake

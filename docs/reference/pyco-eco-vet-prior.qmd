@@ -1,0 +1,8 @@
+---
+title: "pyco-eco-vet-prior"
+description: "Sample from and plot the prior of an ecoevolity configuration."
+---
+
+## Usage
+
+{{< cli-help pyco-eco-vet-prior >}}

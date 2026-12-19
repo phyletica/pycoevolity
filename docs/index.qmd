@@ -1,0 +1,42 @@
+---
+title: "Pycoevolity"
+subtitle: "Tools for ecoevolity: summarizing its output, preparing data, and running simulation studies"
+---
+
+Pycoevolity is a Python package with command-line tools for working with
+[ecoevolity](https://phyletica.org/ecoevolity/), software for Bayesian
+inference of shared evolutionary events. It provides tools to:
+
+- **Run simulation studies.**
+  The `pyco-eco-*` tools check what an ecoevolity configuration's prior looks
+  like, simulate data sets from it, analyze them with ecoevolity, and
+  summarize and plot how well the analyses recover the true values.
+- **Summarize ecoevolity output.**
+  Check MCMC convergence and plot posterior estimates of divergence times,
+  population sizes, and the number of divergence events.
+- **Prepare data.**
+  Convert ipyrad loci files, FASTA files, and msBayes-like configs to the
+  NEXUS (or PHYLIP) alignments that ecoevolity reads.
+
+## Getting started
+
+- [Installation](installation.qmd): install pycoevolity and ecoevolity.
+- [Vetting the prior](tutorials/vetting-the-prior.qmd): see what an
+  ecoevolity configuration's prior implies before analyzing or simulating
+  data with it.
+- [Running a simulation study](tutorials/simulation-study.qmd): run a small
+  simulation study from start to finish.
+- [Command reference](reference/index.qmd): every tool and its options.
+
+## Acknowledgments
+
+This work was supported by funding provided to Jamie Oaks from the National
+Science Foundation (grant numbers DBI 1308885 and DEB 1656004).
+
+## License
+
+Pycoevolity is free software; you can redistribute it and/or modify it under
+the terms of the
+[GNU General Public License](https://www.gnu.org/licenses/gpl-3.0.html)
+as published by the Free Software Foundation; either version 3 of the
+License, or (at your option) any later version.

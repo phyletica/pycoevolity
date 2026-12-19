@@ -1,0 +1,8 @@
+---
+title: "pyco-multi-sumevents"
+description: "Plot the number of divergence events from several sumcoevolity outputs together."
+---
+
+## Usage
+
+{{< cli-help pyco-multi-sumevents >}}

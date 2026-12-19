@@ -1,0 +1,8 @@
+---
+title: "pyco-sumchains"
+description: "Diagnose MCMC convergence from ecoevolity state log files."
+---
+
+## Usage
+
+{{< cli-help pyco-sumchains >}}

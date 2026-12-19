@@ -1,0 +1,8 @@
+---
+title: "loci2nex"
+description: "Convert an ipyrad loci file to a NEXUS alignment."
+---
+
+## Usage
+
+{{< cli-help loci2nex >}}

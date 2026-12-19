@@ -1,0 +1,12 @@
+{
+  "hash": "5cd6d38b6cd90aa6d51c7b5b89542ed2",
+  "result": {
+    "engine": "jupyter",
+    "markdown": "---\ntitle: \"Vetting the prior\"\njupyter: bash\n---\n\n<!--\nIncluded at the top of every tutorial that runs bash code. The bash kernel\nstarts an interactive shell, which picks up the shell-integration hooks of\nVTE-based terminals (e.g., GNOME Terminal); these print escape sequences into\ncell output and make cells fail. This hidden cell turns them off. It may\nitself fail (its own output can include the escape sequences), hence\n`error: true`.\n-->\n\n\n::: {.callout-note}\nThis tutorial is being written.\n:::\n\n<!--\nOutline:\n1. Why look at the prior before simulating or analyzing data.\n2. The example ecoevolity config (a scaled-down version of the configs from\n   the ecoevolity-hyper-time project).\n3. Running pyco-eco-vet-prior.\n4. Reading the plots it makes (times, population sizes, number of events,\n   concentration).\n-->\n\n",
+    "supporting": [
+      "vetting-the-prior_files"
+    ],
+    "filters": [],
+    "includes": {}
+  }
+}
