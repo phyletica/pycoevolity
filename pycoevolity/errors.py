@@ -31,3 +31,7 @@ class EcoevolityRunError(PycoevolityError):
 class SimulationStudyError(PycoevolityError):
     def __init__(self, *args, **kwargs):
         PycoevolityError.__init__(self, *args, **kwargs)
+
+class OutputExistsError(PycoevolityError):
+    def __init__(self, *args, **kwargs):
+        PycoevolityError.__init__(self, *args, **kwargs)

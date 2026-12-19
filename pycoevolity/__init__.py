@@ -25,6 +25,7 @@ import pycoevolity.ecoevolity
 import pycoevolity.ecoevolity_config
 import pycoevolity.seq
 import pycoevolity.plotting
+import pycoevolity.rscripts
 
 def _get_git_data(repo_path):
     version = "unknown"

@@ -41,10 +41,23 @@ Changes
         number-of-events plots) to check prior sampling. Priors it cannot
         sample (e.g., a gamma prior given with `prior_mean_number_of_events`)
         are skipped with a warning.
--   Adding `--plot-ext` option to `pyco-sumtimes` and `pyco-sumevents` to
-    choose the format of the matplotlib plot (e.g., pdf, svg, png). The
-    plotting code of these tools moved to the new `pycoevolity.plotting`
+-   Adding `--plot-ext` option to `pyco-sumtimes`, `pyco-sumsizes`, and
+    `pyco-sumevents` to choose the format of the plot (e.g., pdf, svg, png).
+    The plotting code of these tools moved to the new `pycoevolity.plotting`
     module.
+-   `pyco-sumtimes` and `pyco-sumsizes` now make their ridge plots with
+    matplotlib (`plotting.plot_ridges`), so R is no longer needed. The
+    plots mimic the ggridges plots the tools used to make with R (kernel
+    densities with R's default bandwidth, `stats.bw_nrd0`). Samples
+    outside `--x-limits` are no longer dropped before the densities are
+    estimated.
+-   The `--use-r` option of `pyco-sumtimes`, `pyco-sumsizes`, and
+    `pyco-sumevents` now writes an R script (ggplot2) that makes the plot,
+    without running it; run the script with Rscript to make the plot. The
+    script saves one plot in the `--plot-ext` format (rather than PDF, PNG,
+    and SVG). `--use-r` cannot be used with `--violin`.
+-   `pyco-sumevents` no longer falls back to R when matplotlib cannot be
+    imported (matplotlib is now required).
 -   Adding options to `loci2nex` and `loci2phy`:
     -   `--charpartition` adds a CHARPARTITION of loci to NEXUS output.
     -   `--removal-missing-proportion` removes individuals whose proportion of
@@ -71,7 +84,7 @@ Changes
 -   Adding new library modules `ecoevolity`, `ecoevolity_config`,
     `plotting`, `interop`, `rng_utils`, and `math_utils`, and new argparse
     validators and help formatters to `argparse_utils`.
--   New package dependencies: matplotlib, numpy, scipy, seaborn,
+-   New package dependencies: matplotlib (>= 3.10), numpy, scipy, seaborn,
     scikit-learn, pandas, and pyyaml.
 -   Python 3.11 or newer is now required (scipy >= 1.16 requires it).
 -   Faster parsing of loci and FASTA data (by `loci2nex`, `loci2phy`,
@@ -117,6 +130,11 @@ Bug fixes
     reproducible (sorted) order within each population.
 -   Fixing an assertion in `PosteriorSample` that checked the number of
     populations of each comparison (it was always true).
+-   `pyco-sumsizes` ignored `--ignore` when plotting with R (previously the
+    default).
+-   In the R script of `pyco-sumevents`, the Bayes factor labels were
+    sized in millimeters rather than points (`--bf-font-size 8` made 8 mm
+    labels).
 
 
 Version 0.5
