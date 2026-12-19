@@ -9,6 +9,55 @@ import pycoevolity
 from pycoevolity import errors
 
 
+class _Default(int):
+    """
+    An int used as the default of an option, so that an option given on the
+    command line (even with its default value) can be told apart from one
+    that was not given.
+    """
+    pass
+
+# The simcoevolity options recorded in the simulation-data file (under
+# "simcoevolity_options"), with their defaults
+SIMCOEVOLITY_OPTION_DEFAULTS = {
+    "singleton_sample_probability" : None,
+    "locus_size" : None,
+    "max_one_variable_site_per_locus" : False,
+    "charsets" : False,
+    "nexus" : False,
+    "relax_constant_sites" : False,
+    "relax_missing_sites" : False,
+    "relax_triallelic_sites" : False,
+}
+
+# The options that are not used with '--append-to' (because the settings
+# recorded in the simulation-data file are reused), as (dest, option name)
+_NOT_APPENDABLE_OPTIONS = (
+    ("config_paths", "ECOEVOLITY-CONFIG-PATH (inference configs)"),
+    ("sim_configs", "-c/--sim-config"),
+    ("number_of_chains", "-r/--number-of-chains"),
+    ("burnin", "-b/--burnin"),
+    ("output_dir", "-o/--output-dir"),
+    ("singleton_sample_probability", "--singleton-sample-probability"),
+    ("locus_size", "--locus-size"),
+    ("max_one_variable_site_per_locus", "--max-one-variable-site-per-locus"),
+    ("charsets", "--charsets"),
+    ("nexus", "--nexus"),
+    ("relax_constant_sites", "--relax-constant-sites"),
+    ("relax_missing_sites", "--relax-missing-sites"),
+    ("relax_triallelic_sites", "--relax-triallelic-sites"),
+)
+
+def _option_was_given(args, dest):
+    value = getattr(args, dest)
+    if isinstance(value, _Default):
+        return False
+    if dest == "config_paths":
+        return bool(value)
+    if isinstance(value, bool):
+        return value
+    return value is not None
+
 def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
             description = (
@@ -17,7 +66,14 @@ def parse_cli_args(argv = None):
                 'simulation-data file that records the simulations and the '
                 'ecoevolity analyses to run on each of them under the '
                 'inference configs (ECOEVOLITY-CONFIG-PATH). Run the '
-                'analyses with pyco-eco-analyze-sims.'
+                'analyses with pyco-eco-analyze-sims. '
+                'The configs\' data files can be in any format ecoevolity '
+                'reads (YAML allele counts or NEXUS alignments); the '
+                'comparisons of the inference configs are matched to those '
+                'of the simulation configs by their population labels (as '
+                'reported by ecoevolity), so all configs must have '
+                'comparisons with the same sets of population labels. '
+                'Use --append-to to add simulations to a study.'
             ),
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
@@ -69,7 +125,7 @@ def parse_cli_args(argv = None):
         '-r', '--number-of-chains',
         action = 'store',
         type = pycoevolity.argparse_utils.arg_is_positive_int,
-        default = 2,
+        default = _Default(2),
         help = (
             'The number of independent ecoevolity MCMC chains '
             'to run on each simulated data set.'
@@ -94,22 +150,11 @@ def parse_cli_args(argv = None):
         '-b', '--burnin',
         action = 'store',
         type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
-        default = 101,
+        default = _Default(101),
         help = (
             'The number of MCMC samples to remove from the beginning of '
             'each ecoevolity log file as burn in when the results are '
             'summarized with pyco-eco-sum-sims.'
-        ),
-    )
-    parser.add_argument(
-        '--number-of-prior-draws',
-        action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
-        default = 100000,
-        help = (
-            'Not currently used. The number of prior samples to use when '
-            'running sumcoevolity, which is no longer run; the value is '
-            'recorded in the simulation-data file.'
         ),
     )
     parser.add_argument(
@@ -138,18 +183,153 @@ def parse_cli_args(argv = None):
         help = (
             'Path to a simulation-data (JSON) file created by this tool, '
             'to which to append more simulations. '
-            'When this option is used, the only other options that are used '
-            'are: '
+            'The appended simulations reuse the settings recorded in the '
+            'file (the simulation and inference configs, number of chains, '
+            'burn-in, output directory, and simcoevolity options). '
+            'When this option is used, the only other options allowed are: '
             '--seed, '
-            '-e | --ecoevolity-dir, '
-            '-s | --number-of-sims, '
+            '-e/--ecoevolity-dir, '
+            '-s/--number-of-sims, '
             'and '
-            '-p | --number-of-procs; '
-            'all other arguments will be ignored.'
+            '-p/--number-of-procs; '
+            'giving any other option or argument is an error.'
+        ),
+    )
+
+    simco_group = parser.add_argument_group(
+        title = 'simcoevolity options',
+        description = (
+            'Options passed to simcoevolity when simulating data sets. '
+            'They are recorded in the simulation-data file and reused when '
+            'simulations are appended (with --append-to). The --relax-* '
+            'options are also passed to ecoevolity when it checks the '
+            'configs and their data before simulating.'
+        ),
+    )
+    simco_group.add_argument(
+        '--singleton-sample-probability',
+        metavar = 'P',
+        action = 'store',
+        type = pycoevolity.argparse_utils.arg_is_proportion,
+        help = (
+            'The probability of sampling singleton site patterns. This is '
+            'used to simulate data acquisition biases against character '
+            'patterns where only one gene copy has an allele that is '
+            'different from all the others. Passed to simcoevolity (whose '
+            'default is 1.0; i.e., no acquisition bias) only when given.'
+        ),
+    )
+    simco_group.add_argument(
+        '--locus-size',
+        metavar = 'N',
+        action = 'store',
+        type = pycoevolity.argparse_utils.arg_is_positive_int,
+        help = (
+            'Number of sites simulated on each gene tree. When the locus '
+            'size is greater than 1, \'complete\' data sets are simulated '
+            '(i.e., no missing data). When the locus size is 1, the pattern '
+            'of missing data in every simulated alignment matches the '
+            'corresponding empirical alignment. Passed to simcoevolity '
+            '(whose default is 1; i.e., every site is unlinked) only when '
+            'given.'
+        ),
+    )
+    simco_group.add_argument(
+        '--max-one-variable-site-per-locus',
+        action = 'store_true',
+        help = (
+            'Retain only one variable site per simulated locus. This is '
+            'for simulating data sets that mimic retaining only one SNP per '
+            'RADseq or sequence-capture locus, for example. Requires '
+            '--charsets or a --locus-size greater than 1, and each '
+            'comparison in the simulation configs must not have had '
+            'constant sites removed (i.e., \'constant_sites_removed: '
+            'false\'). Passed to simcoevolity.'
+        ),
+    )
+    simco_group.add_argument(
+        '--charsets',
+        action = 'store_true',
+        help = (
+            'Use the charsets defined in the NEXUS-formatted alignment '
+            'files of the simulation configs. When every comparison\'s '
+            'NEXUS alignment has a \'sets\' block with \'charsets\' that '
+            'delineate all the locus boundaries, multi-locus data sets are '
+            'simulated that match the empirical data (i.e., the same '
+            'number and length of loci, and the same patterns of missing '
+            'data for each locus). Overrides --locus-size, but can be used '
+            'with --max-one-variable-site-per-locus. Passed to '
+            'simcoevolity.'
+        ),
+    )
+    simco_group.add_argument(
+        '--nexus',
+        action = 'store_true',
+        help = (
+            'Write the simulated data sets in NEXUS format, rather than '
+            'the default YAML (allele-count) format. Passed to '
+            'simcoevolity.'
+        ),
+    )
+    simco_group.add_argument(
+        '--relax-constant-sites',
+        action = 'store_true',
+        help = (
+            'By default, if a comparison has \'constant_sites_removed: '
+            'true\' and constant sites are found, simcoevolity (and '
+            'ecoevolity) throw an error. With this option, the constant '
+            'sites are ignored with only a warning, and simulated data sets '
+            'will have fewer sites than the original alignment. Passed to '
+            'simcoevolity.'
+        ),
+    )
+    simco_group.add_argument(
+        '--relax-missing-sites',
+        action = 'store_true',
+        help = (
+            'By default, if a column is found for which there is no data '
+            'across all populations, simcoevolity (and ecoevolity) throw an '
+            'error. With this option, such sites are ignored with only a '
+            'warning, and simulated data sets will have fewer sites than '
+            'the original alignment. Passed to simcoevolity.'
+        ),
+    )
+    simco_group.add_argument(
+        '--relax-triallelic-sites',
+        action = 'store_true',
+        help = (
+            'By default, if a DNA site is found with more than two '
+            'nucleotide states, simcoevolity (and ecoevolity) throw an '
+            'error. With this option, simcoevolity only issues a warning; '
+            'the number of such sites is retained, but all simulated sites '
+            'have at most two character states. Passed to simcoevolity.'
         ),
     )
 
     args = parser.parse_args(argv)
+
+    if args.append_to:
+        given = [name for dest, name in _NOT_APPENDABLE_OPTIONS
+            if _option_was_given(args, dest)]
+        if given:
+            parser.error(
+                "the following options cannot be used with --append-to, "
+                "because appended simulations reuse the settings recorded in "
+                "the simulation-data file: " + ", ".join(given) + ". "
+                "With --append-to, only --seed, -e/--ecoevolity-dir, "
+                "-s/--number-of-sims, and -p/--number-of-procs can be used."
+            )
+    elif args.max_one_variable_site_per_locus and not (
+            args.charsets or
+            ((args.locus_size is not None) and (args.locus_size > 1))):
+        parser.error(
+            "--max-one-variable-site-per-locus requires --charsets or "
+            "--locus-size greater than 1"
+        )
+
+    # Replace the marked defaults with plain ints
+    args.number_of_chains = int(args.number_of_chains)
+    args.burnin = int(args.burnin)
     return args
 
 def remove_new_files(directory, files_before):
@@ -205,8 +385,9 @@ def main(argv = None):
             ) for p in results["inference_configs"]
         ]
         args.number_of_chains = results["number_of_chains"]
-        args.number_of_prior_draws = results["number_of_prior_draws"]
         args.burnin = results["burnin"]
+        simco_options = dict(SIMCOEVOLITY_OPTION_DEFAULTS)
+        simco_options.update(results.get("simcoevolity_options", {}))
         sim_files_dir = os.path.abspath(
             os.path.join(
                 json_dir,
@@ -253,8 +434,11 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
             os.path.relpath(p, json_dir) for p in args.config_paths
         ]
         results["number_of_chains"] = args.number_of_chains
-        results["number_of_prior_draws"] = args.number_of_prior_draws
         results["burnin"] = args.burnin
+        simco_options = {
+            key : getattr(args, key) for key in SIMCOEVOLITY_OPTION_DEFAULTS
+        }
+        results["simcoevolity_options"] = simco_options
         results["simulation_files_dir"] = os.path.relpath(sim_files_dir, json_dir)
 
     if not pycoevolity.fileio.file_names_are_unique(args.sim_configs):
@@ -264,12 +448,6 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
     if not pycoevolity.fileio.file_names_are_unique(args.config_paths):
         raise errors.SimulationStudyError(
             "Inference config file names are not unique"
-        )
-    if not pycoevolity.ecoevolity_config.configs_share_comparisons(
-        yaml_config_paths = set(args.sim_configs + args.config_paths),
-    ):
-        raise errors.EcoevolityConfigError(
-            "All configs do not share the same comparisons"
         )
 
     sim_configs = results["simulation_configs"]
@@ -291,14 +469,14 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
             number_of_sims = args.number_of_sims,
             number_of_procs = args.number_of_procs,
             number_of_chains = args.number_of_chains,
-            singleton_sample_prob = None,
-            locus_size = None,
-            max_one_variable_site_per_locus = False,
-            charsets = False,
-            relax_constant_sites = False,
-            relax_missing_sites = False,
-            relax_triallelic_sites = False,
-            output_nexus = False,
+            singleton_sample_prob = simco_options["singleton_sample_probability"],
+            locus_size = simco_options["locus_size"],
+            max_one_variable_site_per_locus = simco_options["max_one_variable_site_per_locus"],
+            charsets = simco_options["charsets"],
+            relax_constant_sites = simco_options["relax_constant_sites"],
+            relax_missing_sites = simco_options["relax_missing_sites"],
+            relax_triallelic_sites = simco_options["relax_triallelic_sites"],
+            output_nexus = simco_options["nexus"],
         )
         if args.append_to:
             pycoevolity.ecoevolity.append_results(results, sim_results)

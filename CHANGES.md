@@ -21,9 +21,18 @@ Changes
     -   `pyco-eco-prep-sims`: simulates data sets with simcoevolity under one
         or more ecoevolity configs and writes a JSON simulation-data file that
         records the simulations and the analyses to run on them
-        (`--append-to` adds simulations to an existing study). If simulating
-        fails, the files it wrote are removed and the JSON file is not
-        changed.
+        (`--append-to` adds simulations to an existing study). The configs'
+        data files can be YAML allele-count files or NEXUS alignments, and
+        the comparisons of the inference configs are matched to those of
+        the simulation configs by their population labels (as reported by
+        `ecoevolity --dry-run`, which also checks the configs and data
+        before anything is simulated). simcoevolity's options
+        (`--singleton-sample-probability`, `--locus-size`,
+        `--max-one-variable-site-per-locus`, `--charsets`, `--nexus`, and
+        the `--relax-*` options) are recorded in the JSON file and reused
+        with `--append-to`; with `--append-to`, giving an option it does not
+        use is an error. If simulating fails, the files it wrote are removed
+        and the JSON file is not changed.
     -   `pyco-eco-analyze-sims`: runs ecoevolity MCMC chains on the simulated
         data sets in parallel, with a per-chain timeout (0 means none) and
         retries. Ctrl-C (or SIGTERM) stops it promptly, killing the running
@@ -44,7 +53,10 @@ Changes
         the samples against the expected prior distributions (CDF, Q-Q, and
         number-of-events plots) to check prior sampling. Priors it cannot
         sample (e.g., a gamma prior given with `prior_mean_number_of_events`)
-        are skipped with a warning.
+        are skipped with a warning. The `--relax-constant-sites`,
+        `--relax-missing-sites`, and `--relax-triallelic-sites` options are
+        passed to ecoevolity (which reads the data even when sampling from
+        the prior).
 -   Adding `--plot-ext` option to `pyco-sumtimes`, `pyco-sumsizes`, and
     `pyco-sumevents` to choose the format of the plot (e.g., pdf, svg, png).
     The plotting code of these tools moved to the new `pycoevolity.plotting`

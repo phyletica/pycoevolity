@@ -361,79 +361,264 @@ def run_ecoevolity(
 
     return run_time, num_var_sites, state_log_path, *extra_returns
 
+_DATA_SUMMARY_PATTERN = re.compile(
+    r'^Summary\s+of\s+data\s+from\s+(?P<num_comparisons>\d+)\s+comparisons?:$',
+    re.IGNORECASE,
+)
+_COMPARISON_SUMMARY_PATTERN = re.compile(
+    r"^Summary\s+of\s+data\s+from\s+'(?P<path>.*)':$",
+    re.IGNORECASE,
+)
+_NUM_POPS_PATTERN = re.compile(
+    r'^Number\s+of\s+populations:\s+(?P<num_pops>\d+)$',
+    re.IGNORECASE,
+)
+_POP_LABEL_HEADER_PATTERN = re.compile(
+    r'^Population\s+label\s+\(max\s+#\s+of\s+alleles\s+sampled\):$',
+    re.IGNORECASE,
+)
+_POP_LABEL_PATTERN = re.compile(
+    r'^(?P<label>.+) \((?P<num_alleles>\d+)\)$',
+)
+
+def parse_population_labels(output_str):
+    """
+    Parse the summary of the data that ecoevolity writes to stdout (with
+    `--dry-run` or during a normal run).
+
+    Returns a tuple with one `(data_path, labels)` pair per comparison, in the
+    order of the summaries, where `data_path` is the path of the comparison's
+    data file as printed by ecoevolity, and `labels` is a tuple of the
+    population labels of the comparison, in the order printed.
+    """
+    num_comparisons = None
+    blocks = []
+    in_labels = False
+    for l in output_str.splitlines():
+        line = l.strip()
+        if in_labels:
+            m = _POP_LABEL_PATTERN.match(line)
+            if m:
+                blocks[-1]["labels"].append(m.group("label").strip())
+                continue
+            in_labels = False
+        if num_comparisons is None:
+            m = _DATA_SUMMARY_PATTERN.match(line)
+            if m:
+                num_comparisons = int(m.group("num_comparisons"))
+            continue
+        m = _COMPARISON_SUMMARY_PATTERN.match(line)
+        if m:
+            blocks.append({
+                "path" : m.group("path"),
+                "num_pops" : None,
+                "labels" : [],
+            })
+            continue
+        if not blocks:
+            continue
+        m = _NUM_POPS_PATTERN.match(line)
+        if m:
+            blocks[-1]["num_pops"] = int(m.group("num_pops"))
+            continue
+        if _POP_LABEL_HEADER_PATTERN.match(line):
+            in_labels = True
+    if num_comparisons is None:
+        raise errors.EcoevolityRunError(
+            f"Could not find the summary of the data in this ecoevolity "
+            f"output:\n{output_str}\n"
+        )
+    if len(blocks) != num_comparisons:
+        raise errors.EcoevolityRunError(
+            f"Expected the summaries of {num_comparisons} comparisons, but "
+            f"found {len(blocks)} in this ecoevolity output:\n{output_str}\n"
+        )
+    ret = []
+    for b in blocks:
+        if not b["labels"]:
+            raise errors.EcoevolityRunError(
+                f"Could not find the population labels of comparison "
+                f"'{b['path']}' in this ecoevolity output:\n{output_str}\n"
+            )
+        if b["num_pops"] != len(b["labels"]):
+            raise errors.EcoevolityRunError(
+                f"Found {len(b['labels'])} population labels for comparison "
+                f"'{b['path']}', but its number of populations is "
+                f"{b['num_pops']}, in this ecoevolity output:\n{output_str}\n"
+            )
+        ret.append((b["path"], tuple(b["labels"])))
+    return tuple(ret)
+
+def get_population_labels(
+    config_path,
+    eco_exe_dir = None,
+    working_dir = None,
+    relax_constant_sites = False,
+    relax_missing_sites = False,
+    relax_triallelic_sites = False,
+):
+    """
+    Return a tuple with one tuple of population labels per comparison of an
+    ecoevolity config, in the config's comparison order, as reported by
+    `ecoevolity --dry-run`.
+
+    `config_path` is relative to `working_dir` when one is given.
+    """
+    eco_exe = "ecoevolity"
+    if eco_exe_dir:
+        eco_exe = os.path.join(eco_exe_dir, eco_exe)
+    cmd = [eco_exe, "--dry-run"]
+    if relax_constant_sites:
+        cmd.append("--relax-constant-sites")
+    if relax_missing_sites:
+        cmd.append("--relax-missing-sites")
+    if relax_triallelic_sites:
+        cmd.append("--relax-triallelic-sites")
+    cmd.append(config_path)
+
+    try:
+        result = pycoevolity.interop.run_cmd(cmd, cwd = working_dir)
+        returncode = result.returncode
+        stderr = result.stderr
+    except subprocess.CalledProcessError as e:
+        result = None
+        returncode = e.returncode
+        stderr = e.stderr
+    if returncode != 0:
+        raise errors.EcoevolityConfigError(
+            f"ecoevolity could not read config '{config_path}' and its data "
+            f"(exit code {returncode}); command:\n\t{cmd}\n"
+            f"Here is ecoevolity's stderr:\n{stderr}\n"
+        )
+    path_labels = parse_population_labels(result.stdout)
+
+    abs_config_path = config_path
+    if working_dir:
+        abs_config_path = os.path.join(working_dir, config_path)
+    config = eco_config.get_yaml_config(abs_config_path)
+    config_data_paths = [c["comparison"]["path"] for c in config["comparisons"]]
+    printed_data_paths = [p for p, labels in path_labels]
+    # ecoevolity prints each (relative) data path joined to the directory of
+    # the config path it was given (e.g., 'configs/../data/comp1.yml' for
+    # config 'configs/c.yml' with data path '../data/comp1.yml')
+    config_dir = os.path.dirname(config_path)
+    def paths_match(printed_path, config_data_path):
+        if printed_path == config_data_path:
+            return True
+        return (os.path.normpath(printed_path) ==
+            os.path.normpath(os.path.join(config_dir, config_data_path)))
+    if (len(printed_data_paths) != len(config_data_paths)) or (not all(
+            paths_match(p, c) for p, c in zip(
+                printed_data_paths, config_data_paths))):
+        raise errors.EcoevolityRunError(
+            f"The data paths reported by ecoevolity for config "
+            f"'{config_path}' ({printed_data_paths}) do not match the paths "
+            f"of the config's comparisons ({config_data_paths})"
+        )
+    return tuple(labels for p, labels in path_labels)
+
 def get_comparison_map(
-    simcoevolity_config_comparisons,
-    inference_config_comparisons,
+    simulation_labels,
+    inference_labels,
+    simulation_config = None,
+    inference_config = None,
 ):
     """
     Return a dict mapping the index of each comparison of an inference config
-    to the index of the matching comparison of a config written by
-    simcoevolity.
+    to the index of the comparison of a simulation config with the same set
+    of population labels.
 
-    simcoevolity names each simulated data file
-    '<prefix><basename of original file>', where the prefix ends with '-', so
-    a simulated comparison matches an inference comparison if the basename
-    of its path ends with '-<basename of inference comparison path>'.
+    `simulation_labels` and `inference_labels` have one sequence of
+    population labels per comparison (as returned by
+    `get_population_labels`); the order of the labels within a comparison is
+    ignored. `simulation_config` and `inference_config` are only used in
+    error messages.
     """
-    if len(simcoevolity_config_comparisons) != len(inference_config_comparisons):
+    sim_name = "simulation config"
+    if simulation_config is not None:
+        sim_name = f"simulation config '{simulation_config}'"
+    inf_name = "inference config"
+    if inference_config is not None:
+        inf_name = f"inference config '{inference_config}'"
+    if len(simulation_labels) != len(inference_labels):
         raise errors.EcoevolityConfigError(
-            f"simcoevolity config ({len(simcoevolity_config_comparisons)}) "
-            f"and inference config ({len(inference_config_comparisons)}) "
-            f"have different number of comparisons."
+            f"The {sim_name} ({len(simulation_labels)}) and the {inf_name} "
+            f"({len(inference_labels)}) have different numbers of "
+            f"comparisons"
         )
-    sim_names = [
-        os.path.basename(c["comparison"]["path"])
-            for c in simcoevolity_config_comparisons
-    ]
-    to_simco_map = {}
+    sim_label_sets = [frozenset(labels) for labels in simulation_labels]
+    to_sim_map = {}
     to_infer_map = {}
-    for i, i_comp in enumerate(inference_config_comparisons):
-        i_name = os.path.basename(i_comp["comparison"]["path"])
-        suffix = f"-{i_name}"
-        matches = [j for j, s_name in enumerate(sim_names)
-            if s_name.endswith(suffix)]
+    for i, i_labels in enumerate(inference_labels):
+        i_label_set = frozenset(i_labels)
+        matches = [j for j, s_label_set in enumerate(sim_label_sets)
+            if s_label_set == i_label_set]
         if not matches:
             raise errors.EcoevolityConfigError(
-                f"Comparison path {i_name} in inference config does not match "
-                f"any comparison paths in the simcoevolity config."
+                f"Comparison {i} of the {inf_name} (population labels "
+                f"{list(i_labels)}) does not match any comparison of the "
+                f"{sim_name}, whose population labels are "
+                f"{[list(l) for l in simulation_labels]}"
             )
         if len(matches) > 1:
             raise errors.EcoevolityConfigError(
-                f"Multiple comparisons' paths in the simcoevolity config "
-                f"match path in inference config ({i_name})."
+                f"Comparison {i} of the {inf_name} (population labels "
+                f"{list(i_labels)}) matches more than one comparison "
+                f"({matches}) of the {sim_name}"
             )
         j = matches[0]
         if j in to_infer_map:
             raise errors.EcoevolityConfigError(
-                f"Comparisons {to_infer_map[j]} and {i} of the inference config "
-                f"both match comparison {j} ({sim_names[j]}) of the "
-                f"simcoevolity config."
+                f"Comparisons {to_infer_map[j]} (population labels "
+                f"{list(inference_labels[to_infer_map[j]])}) and {i} "
+                f"(population labels {list(i_labels)}) of the {inf_name} "
+                f"both match comparison {j} (population labels "
+                f"{list(simulation_labels[j])}) of the {sim_name}"
             )
         to_infer_map[j] = i
-        to_simco_map[i] = j
-    return to_simco_map
+        to_sim_map[i] = j
+    return to_sim_map
 
-def create_sim_configs(sim_config_path, inference_config_paths):
+def create_sim_configs(sim_config_path, inference_config_paths, comparison_maps):
+    """
+    Write a copy of each inference config that analyzes the data simulated
+    under the config at `sim_config_path` (written by simcoevolity).
+
+    `comparison_maps` is parallel to `inference_config_paths`; each is a dict
+    mapping the index of each comparison of the inference config to the
+    index of the matching comparison of the simulation config (as returned
+    by `get_comparison_map`). The data path and data-format settings of each
+    comparison are copied from the simulation config; all other settings
+    come from the inference config.
+    """
+    inference_config_paths = list(inference_config_paths)
+    comparison_maps = list(comparison_maps)
+    if len(comparison_maps) != len(inference_config_paths):
+        raise errors.PycoevolityError(
+            f"Expected {len(inference_config_paths)} comparison maps (one "
+            f"per inference config), but got {len(comparison_maps)}"
+        )
     s_conf = eco_config.get_yaml_config(sim_config_path)
     s_conf_path_prefix = os.path.splitext(sim_config_path)[0]
     sim_infer_config_paths = []
-    for infer_conf_path in inference_config_paths:
+    for infer_conf_path, inf_to_sim_indices in zip(
+            inference_config_paths, comparison_maps):
         i_conf = eco_config.get_yaml_config(infer_conf_path)
         i_conf_name = os.path.splitext(os.path.basename(infer_conf_path))[0]
         i_out_path = f"{s_conf_path_prefix}-{i_conf_name}.yml"
-        inf_to_sim_indices = get_comparison_map(
-            simcoevolity_config_comparisons = s_conf["comparisons"],
-            inference_config_comparisons = i_conf["comparisons"],
-        )
         for i_idx, s_idx in inf_to_sim_indices.items():
-            i_conf["comparisons"][i_idx]["comparison"]["path"]                      = s_conf["comparisons"][s_idx]["comparison"]["path"]
-            # Ploidy is really a modeling choice
-            # i_conf["comparisons"][i_idx]["ploidy"]                    = s_conf["comparisons"][s_idx]["ploidy"]
-            i_conf["comparisons"][i_idx]["comparison"]["genotypes_are_diploid"]     = s_conf["comparisons"][s_idx]["comparison"]["genotypes_are_diploid"]
-            i_conf["comparisons"][i_idx]["comparison"]["markers_are_dominant"]      = s_conf["comparisons"][s_idx]["comparison"]["markers_are_dominant"]
-            i_conf["comparisons"][i_idx]["comparison"]["population_name_delimiter"] = s_conf["comparisons"][s_idx]["comparison"]["population_name_delimiter"]
-            i_conf["comparisons"][i_idx]["comparison"]["population_name_is_prefix"] = s_conf["comparisons"][s_idx]["comparison"]["population_name_is_prefix"]
-            i_conf["comparisons"][i_idx]["comparison"]["constant_sites_removed"]    = s_conf["comparisons"][s_idx]["comparison"]["constant_sites_removed"]
+            i_comp = i_conf["comparisons"][i_idx]["comparison"]
+            s_comp = s_conf["comparisons"][s_idx]["comparison"]
+            # Ploidy is really a modeling choice, so it is not copied
+            for key in (
+                "path",
+                "genotypes_are_diploid",
+                "markers_are_dominant",
+                "population_name_delimiter",
+                "population_name_is_prefix",
+                "constant_sites_removed",
+            ):
+                i_comp[key] = s_comp[key]
         eco_config.write_yaml_config(i_conf, i_out_path)
         sim_infer_config_paths.append((i_out_path, infer_conf_path))
     return sim_infer_config_paths
@@ -444,6 +629,7 @@ def run_simcoevolity(
     seed,
     output_dir,
     number_of_replicates,
+    comparison_maps,
     working_dir = None,
     eco_exe_dir = None,
     singleton_sample_prob = None,
@@ -560,6 +746,7 @@ def run_simcoevolity(
         sim_infer_config_paths = create_sim_configs(
             sim_config_path = conf_path,
             inference_config_paths = infer_config_paths,
+            comparison_maps = comparison_maps,
         )
         if working_dir:
             true_val_path = os.path.relpath(true_val_path, working_dir)
@@ -743,6 +930,34 @@ def prepare_simulations(
     relax_triallelic_sites = False,
     output_nexus = False,
 ):
+    # Match the comparisons of every inference config to those of every
+    # simulation config by their population labels (as reported by
+    # ecoevolity), before running simcoevolity, so problems with the configs
+    # or data are found before any simulating. Each config is read once.
+    # This does not draw from `rng`.
+    labels = {}
+    for config_path in list(sim_configs) + list(infer_configs):
+        if config_path in labels:
+            continue
+        labels[config_path] = get_population_labels(
+            config_path = config_path,
+            eco_exe_dir = eco_exe_dir,
+            working_dir = working_dir,
+            relax_constant_sites = relax_constant_sites,
+            relax_missing_sites = relax_missing_sites,
+            relax_triallelic_sites = relax_triallelic_sites,
+        )
+    comparison_maps = {}
+    for sim_config in sim_configs:
+        comparison_maps[sim_config] = tuple(
+            get_comparison_map(
+                simulation_labels = labels[sim_config],
+                inference_labels = labels[infer_config],
+                simulation_config = sim_config,
+                inference_config = infer_config,
+            ) for infer_config in infer_configs
+        )
+
     if number_of_procs > number_of_sims:
         number_of_procs = number_of_sims
     num_sims_per_proc = math.floor(number_of_sims / number_of_procs)
@@ -781,6 +996,7 @@ def prepare_simulations(
                 seed = seed,
                 output_dir = output_dir,
                 number_of_replicates = num_reps,
+                comparison_maps = comparison_maps[sim_config],
                 working_dir = working_dir,
                 eco_exe_dir = eco_exe_dir,
                 singleton_sample_prob = singleton_sample_prob,

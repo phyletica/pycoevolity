@@ -269,6 +269,39 @@ def parse_cli_args(argv = None):
         ),
     )
     parser.add_argument(
+        '--relax-constant-sites',
+        action = 'store_true',
+        help = (
+            'By default, if a comparison has \'constant_sites_removed: '
+            'true\' and constant sites are found, ecoevolity throws an '
+            'error (ecoevolity reads the data even when sampling from the '
+            'prior). With this option, ecoevolity ignores the constant '
+            'sites and only issues a warning. Passed to ecoevolity.'
+        ),
+    )
+    parser.add_argument(
+        '--relax-missing-sites',
+        action = 'store_true',
+        help = (
+            'By default, if a column is found for which there is no data '
+            'across all populations, ecoevolity throws an error (ecoevolity '
+            'reads the data even when sampling from the prior). With this '
+            'option, ecoevolity ignores such sites and only issues a '
+            'warning. Passed to ecoevolity.'
+        ),
+    )
+    parser.add_argument(
+        '--relax-triallelic-sites',
+        action = 'store_true',
+        help = (
+            'By default, if a DNA site is found with more than two '
+            'nucleotide states, ecoevolity throws an error (ecoevolity '
+            'reads the data even when sampling from the prior). With this '
+            'option, ecoevolity recodes such sites as biallelic and only '
+            'issues a warning. Passed to ecoevolity.'
+        ),
+    )
+    parser.add_argument(
         '--sparse-pop-size-plotting',
         action = 'store_true',
         help = ('Only plot pop sizes for first and last comparisons.'),
@@ -444,6 +477,9 @@ def main(argv = None):
             eco_exe_dir = eco_exe_dir,
             timeout = 600,
             max_num_attempts = 2,
+            relax_constant_sites = args.relax_constant_sites,
+            relax_missing_sites = args.relax_missing_sites,
+            relax_triallelic_sites = args.relax_triallelic_sites,
         )
         sys.stdout.write(
             "Parsing MCMC samples...\n"

@@ -11,6 +11,17 @@ test/data/ecoevolity/study:
     fixed);
 -   MCMC chains of 2000 generations sampled every 20, so each state log has
     101 rows (generation 0 plus 100 samples).
+-   NEXUS versions of the data (data/comp<n>.nex: 4 haploid sequences per
+    population, 200 sites in 4 charsets of 50, with singleton patterns) and
+    a simulation and inference config for them (nexus.yml); the YAML-data
+    configs can analyze data simulated from it, because comparisons are
+    matched by population labels, not file names;
+-   a config (missing.yml) like nexus.yml, but with a column with no data in
+    comparison 1 (data/missing/comp1.nex), which needs
+    --relax-missing-sites.
+
+Some tests of pyco-eco-prep-sims's options mock
+`pycoevolity.ecoevolity.prepare_simulations` and run no programs.
 
 Tests that run ecoevolity's programs are skipped if they are not found (see
 test/support/ecoevolity_utils.py). Expected values are read directly from
@@ -36,6 +47,7 @@ import unittest
 from unittest import mock
 import logging
 
+import yaml
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
@@ -65,6 +77,41 @@ BURNIN = 21
 SEED = 1234
 NUM_SIMS = 2
 NUM_CHAINS = 2
+
+DEFAULT_SIMCO_OPTIONS = {
+    "singleton_sample_probability": None,
+    "locus_size": None,
+    "max_one_variable_site_per_locus": False,
+    "charsets": False,
+    "nexus": False,
+    "relax_constant_sites": False,
+    "relax_missing_sites": False,
+    "relax_triallelic_sites": False,
+}
+
+# simcoevolity option (JSON key) -> prepare_simulations keyword argument
+SIMCO_KWARGS = {
+    "singleton_sample_probability": "singleton_sample_prob",
+    "locus_size": "locus_size",
+    "max_one_variable_site_per_locus": "max_one_variable_site_per_locus",
+    "charsets": "charsets",
+    "nexus": "output_nexus",
+    "relax_constant_sites": "relax_constant_sites",
+    "relax_missing_sites": "relax_missing_sites",
+    "relax_triallelic_sites": "relax_triallelic_sites",
+}
+
+# The simcoevolity options of pyco-eco-prep-sims, with example arguments
+SIMCO_OPTION_ARGS = {
+    "--singleton-sample-probability": ["0.5"],
+    "--locus-size": ["10"],
+    "--max-one-variable-site-per-locus": [],
+    "--charsets": [],
+    "--nexus": [],
+    "--relax-constant-sites": [],
+    "--relax-missing-sites": [],
+    "--relax-triallelic-sites": [],
+}
 
 
 def run_cli(main, argv):
@@ -123,10 +170,11 @@ class StudyTestCase(unittest.TestCase):
         temp_fs.purge()
 
     @classmethod
-    def prep(cls, base, extra_args = (), infer_configs = INFER_CONFIGS):
+    def prep(cls, base, extra_args = (), infer_configs = INFER_CONFIGS,
+            sim_config = SIM_CONFIG):
         return run_cli(prep_cli.main, [
             "-e", ECOEVOLITY_DIR,
-            "-c", os.path.join(base, "configs", SIM_CONFIG),
+            "-c", os.path.join(base, "configs", sim_config),
             "-s", NUM_SIMS,
             "-r", NUM_CHAINS,
             "-p", 2,
@@ -153,9 +201,14 @@ class SimStudyTestCase(StudyTestCase):
         cls.out_dir = os.path.join(cls.base, "out")
         cls.json_path = os.path.join(cls.out_dir, "simulation-data.json")
         cls.sim_files_dir = os.path.join(cls.out_dir, "simulation-files")
-        cls.prep_out, _ = cls.prep(cls.base)
-        cls.analyze_out, _ = cls.analyze(cls.json_path)
-        run_cli(sum_cli.main, ["-p", 2, cls.json_path])
+        try:
+            cls.prep_out, _ = cls.prep(cls.base)
+            cls.analyze_out, _ = cls.analyze(cls.json_path)
+            run_cli(sum_cli.main, ["-p", 2, cls.json_path])
+        except BaseException:
+            # tearDownClass is not run if setUpClass fails
+            cls.remove_study(cls.temp_fs)
+            raise
         cls.summary_path = os.path.join(cls.out_dir, "results-summary.tsv.gz")
         with open(cls.json_path) as f:
             cls.sim_data = json.load(f)
@@ -176,6 +229,8 @@ class SimStudyTestCase(StudyTestCase):
         self.assertEqual(d["number_of_chains"], NUM_CHAINS)
         self.assertEqual(d["burnin"], BURNIN)
         self.assertEqual(d["simulation_files_dir"], "simulation-files")
+        self.assertEqual(d["simcoevolity_options"], DEFAULT_SIMCO_OPTIONS)
+        self.assertNotIn("number_of_prior_draws", d)
 
     def test_json_simulations(self):
         sims = self.sim_data["simulations"]
@@ -550,6 +605,340 @@ class VetPriorTestCase(StudyTestCase):
         self.assertIn("prior_mean_number_of_events", err)
 
 
+def replicate_configs(sim_data, out_dir):
+    """
+    All (true values path, inference config, absolute path of replicate
+    inference config).
+    """
+    for sim_config, sims in sim_data["simulations"].items():
+        for true_path, rep in sims.items():
+            for infer_config, analysis in rep["analyses"].items():
+                yield (true_path, infer_config, os.path.join(out_dir,
+                    analysis["replicate_inference_config"]))
+
+def read_yaml(path):
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+def data_paths(config_path):
+    """The absolute paths of a config's data files, in comparison order."""
+    config_dir = os.path.dirname(config_path)
+    return [os.path.normpath(os.path.join(config_dir, c["comparison"]["path"]))
+        for c in read_yaml(config_path)["comparisons"]]
+
+def read_nexus_matrix(path):
+    """
+    Return (nchar, [(sequence label, sequence)]) of a NEXUS file written by
+    simcoevolity (e.g., "'c1sp1 0000'  0101").
+    """
+    with open(path) as f:
+        text = f.read()
+    nchar = int(re.search(r"nchar\s*=\s*(\d+)", text, re.IGNORECASE).group(1))
+    m = re.search(r"\bmatrix\b(.*?);", text, re.IGNORECASE | re.DOTALL)
+    rows = []
+    for line in m.group(1).strip().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        rm = re.match(r"^'([^']*)'\s+(\S+)$", line) or re.match(
+            r"^(\S+)\s+(\S+)$", line)
+        rows.append((rm.group(1), rm.group(2)))
+    return nchar, rows
+
+def nexus_population_labels(path):
+    """
+    The population labels of a NEXUS file written by simcoevolity, whose
+    sequence labels are '<population label> <number>'.
+    """
+    _, rows = read_nexus_matrix(path)
+    return {label.replace("_", " ").split(" ")[0] for label, _ in rows}
+
+def is_nexus(path):
+    with open(path) as f:
+        return f.read(6).upper() == "#NEXUS"
+
+# Comparison of the study, by the label of its first population -> the
+# number of sites of the study's data files (YAML data: the sums of the
+# pattern weights; NEXUS data: nchar), read by hand
+YAML_NUMBER_OF_SITES = {"c1sp1": 500, "c2sp1": 400, "c3sp1": 300}
+NEXUS_NUMBER_OF_SITES = {"c1sp1": 200, "c2sp1": 200, "c3sp1": 200}
+NEXUS_NUMBER_OF_LOCI = 4
+
+
+@requires_ecoevolity
+class NexusStudyTestCase(StudyTestCase):
+    """
+    prep -> analyze -> sum on the NEXUS study: data simulated (as NEXUS, one
+    site per charset) under nexus.yml, analyzed with nexus.yml and exp.yml
+    (whose data files are YAML files with different names).
+    """
+
+    sim_config = "nexus.yml"
+    infer_configs = ("nexus.yml", "exp.yml")
+    simco_args = ("--nexus", "--charsets", "--max-one-variable-site-per-locus")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_fs, cls.base = cls.make_study()
+        cls.out_dir = os.path.join(cls.base, "out")
+        cls.json_path = os.path.join(cls.out_dir, "simulation-data.json")
+        try:
+            cls.prep(cls.base,
+                extra_args = cls.simco_args,
+                infer_configs = cls.infer_configs,
+                sim_config = cls.sim_config)
+            cls.analyze(cls.json_path)
+            run_cli(sum_cli.main, ["-p", 2, cls.json_path])
+        except BaseException:
+            # tearDownClass is not run if setUpClass fails
+            cls.remove_study(cls.temp_fs)
+            raise
+        cls.summary_path = os.path.join(cls.out_dir, "results-summary.tsv.gz")
+        with open(cls.json_path) as f:
+            cls.sim_data = json.load(f)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.remove_study(cls.temp_fs)
+
+    def test_json(self):
+        d = self.sim_data
+        self.assertEqual(d["simulation_configs"], ["../configs/nexus.yml"])
+        self.assertEqual(d["inference_configs"],
+            [f"../configs/{c}" for c in self.infer_configs])
+        expected = dict(DEFAULT_SIMCO_OPTIONS)
+        expected.update({
+            "nexus": True,
+            "charsets": True,
+            "max_one_variable_site_per_locus": True,
+        })
+        self.assertEqual(d["simcoevolity_options"], expected)
+        self.assertNotIn("number_of_prior_draws", d)
+        reps = d["simulations"]["../configs/nexus.yml"]
+        self.assertEqual(len(reps), NUM_SIMS)
+        for rep in reps.values():
+            self.assertEqual(sorted(rep["analyses"]),
+                sorted(f"../configs/{c}" for c in self.infer_configs))
+
+    def test_simulated_data_are_nexus_with_one_site_per_locus(self):
+        checked = 0
+        for _, _, rep_config in replicate_configs(self.sim_data, self.out_dir):
+            for path in data_paths(rep_config):
+                self.assertTrue(is_nexus(path), msg = path)
+                nchar, rows = read_nexus_matrix(path)
+                self.assertLessEqual(nchar, NEXUS_NUMBER_OF_LOCI)
+                # 4 sequences in each of 2 populations
+                self.assertEqual(len(rows), 8)
+                for _, seq in rows:
+                    self.assertEqual(len(seq), nchar)
+                checked += 1
+        self.assertEqual(checked, NUM_SIMS * len(self.infer_configs) * 3)
+
+    def test_replicate_configs_match_comparisons_by_labels(self):
+        orig = {c: read_yaml(os.path.join(self.base, "configs", c))
+            for c in self.infer_configs}
+        sim_files = {}
+        for true_path, infer_config, rep_config in replicate_configs(
+                self.sim_data, self.out_dir):
+            name = os.path.basename(infer_config)
+            c = read_yaml(rep_config)
+            # Modeling settings from the inference config
+            self.assertEqual(c["event_time_prior"],
+                orig[name]["event_time_prior"])
+            paths = data_paths(rep_config)
+            self.assertEqual(len(paths), 3)
+            # The inference configs' comparisons are in the order c1, c2, c3
+            for i, path in enumerate(paths):
+                self.assertEqual(nexus_population_labels(path),
+                    {f"c{i + 1}sp1", f"c{i + 1}sp2"})
+                # Data settings from the simulation config
+                comp = c["comparisons"][i]["comparison"]
+                self.assertEqual(comp["population_name_delimiter"], " ")
+                self.assertEqual(comp["genotypes_are_diploid"], False)
+            self.assertTrue(all(
+                os.path.dirname(p) == os.path.join(self.out_dir,
+                    "simulation-files") for p in paths))
+            # The analyses of a simulation use the same simulated files
+            sim_files.setdefault(true_path, set()).add(tuple(paths))
+        self.assertEqual(len(sim_files), NUM_SIMS)
+        for paths in sim_files.values():
+            self.assertEqual(len(paths), 1)
+
+    def test_summary(self):
+        df = pd.read_csv(self.summary_path, sep = "\t")
+        self.assertEqual(len(df), NUM_SIMS * len(self.infer_configs))
+        self.assertEqual(set(df["simulation_config"]), {"nexus.yml"})
+        self.assertEqual(sorted(df["inference_config"]),
+            sorted(self.infer_configs * NUM_SIMS))
+        for l in COMP_LABELS:
+            for col in (f"true_root_height_{l}", f"mean_root_height_{l}",
+                    f"n_var_sites_{l}"):
+                self.assertIn(col, df.columns)
+        # At most one site per locus
+        for l in COMP_LABELS:
+            self.assertTrue(
+                (df[f"n_var_sites_{l}"] <= NEXUS_NUMBER_OF_LOCI).all())
+
+
+def is_singleton_pattern(pattern):
+    """
+    A pattern ([[k1, n1], [k2, n2], ...]) is a singleton if one gene copy
+    differs from all the others.
+    """
+    k = sum(x[0] for x in pattern)
+    n = sum(x[1] for x in pattern)
+    return k == 1 or k == n - 1
+
+
+@requires_ecoevolity
+class SimcoevolityOptionsTestCase(StudyTestCase):
+    """prep-sims runs simcoevolity with the options it is given."""
+
+    def setUp(self):
+        self.temp_fs, self.base = self.make_study()
+        self.out_dir = os.path.join(self.base, "out")
+        self.json_path = os.path.join(self.out_dir, "simulation-data.json")
+        self.sim_files_dir = os.path.join(self.out_dir, "simulation-files")
+
+    def tearDown(self):
+        self.remove_study(self.temp_fs)
+
+    def read_json(self):
+        with open(self.json_path) as f:
+            return json.load(f)
+
+    def simulated_data_files(self, sim_data):
+        paths = set()
+        for _, _, rep_config in replicate_configs(sim_data, self.out_dir):
+            paths.update(data_paths(rep_config))
+        self.assertEqual(len(paths), NUM_SIMS * 3)
+        return sorted(paths)
+
+    def test_singleton_sample_probability(self):
+        # nexus.yml's data have singleton patterns; the simulated data are
+        # written as YAML allele counts (without --nexus)
+        self.prep(self.base,
+            extra_args = ("--singleton-sample-probability", "0"),
+            infer_configs = ("exp.yml",),
+            sim_config = "nexus.yml")
+        d = self.read_json()
+        self.assertEqual(d["simcoevolity_options"]["singleton_sample_probability"],
+            0.0)
+        for path in self.simulated_data_files(d):
+            self.assertFalse(is_nexus(path))
+            data = read_yaml(path)
+            patterns = data["allele_count_patterns"]
+            self.assertEqual(len(patterns), len(data["pattern_weights"]))
+            self.assertGreater(len(patterns), 0)
+            for p in patterns:
+                self.assertFalse(is_singleton_pattern(p),
+                    msg = f"{p} in {path}")
+
+    def test_locus_size(self):
+        self.prep(self.base,
+            extra_args = ("--locus-size", "100",
+                "--max-one-variable-site-per-locus"),
+            infer_configs = ("exp.yml",),
+            sim_config = "hyper-exp.yml")
+        d = self.read_json()
+        self.assertEqual(d["simcoevolity_options"]["locus_size"], 100)
+        self.assertTrue(
+            d["simcoevolity_options"]["max_one_variable_site_per_locus"])
+        for path in self.simulated_data_files(d):
+            data = read_yaml(path)
+            num_sites = sum(data["pattern_weights"])
+            self.assertGreater(num_sites, 0)
+            self.assertLessEqual(num_sites,
+                YAML_NUMBER_OF_SITES[data["population_labels"][0]] // 100)
+
+    def test_missing_column_needs_relax_missing_sites(self):
+        # missing.yml's comparison 1 has a column with no data
+        with self.assertRaises(errors.PycoevolityError):
+            self.prep(self.base,
+                infer_configs = ("exp.yml",),
+                sim_config = "missing.yml")
+        self.assertFalse(os.path.exists(self.json_path))
+        if os.path.isdir(self.sim_files_dir):
+            self.assertEqual(os.listdir(self.sim_files_dir), [])
+
+        self.prep(self.base,
+            extra_args = ("--relax-missing-sites",),
+            infer_configs = ("exp.yml",),
+            sim_config = "missing.yml")
+        d = self.read_json()
+        self.assertTrue(d["simcoevolity_options"]["relax_missing_sites"])
+        for path in self.simulated_data_files(d):
+            data = read_yaml(path)
+            # The column with no data is dropped from comparison 1
+            expected = NEXUS_NUMBER_OF_SITES[data["population_labels"][0]]
+            if data["population_labels"][0] == "c1sp1":
+                expected -= 1
+            self.assertEqual(sum(data["pattern_weights"]), expected)
+
+    def test_append_reuses_options(self):
+        self.prep(self.base,
+            extra_args = ("--nexus", "--charsets",
+                "--max-one-variable-site-per-locus"),
+            infer_configs = ("nexus.yml", "exp.yml"),
+            sim_config = "nexus.yml")
+        before = self.read_json()
+        run_cli(prep_cli.main, [
+            "-e", ECOEVOLITY_DIR,
+            "-s", 2,
+            "-p", 1,
+            "--seed", 999,
+            "--append-to", self.json_path,
+        ])
+        after = self.read_json()
+        self.assertEqual(after["seeds"], [SEED, 999])
+        self.assertEqual(after["simcoevolity_options"],
+            before["simcoevolity_options"])
+        old = before["simulations"]["../configs/nexus.yml"]
+        new = after["simulations"]["../configs/nexus.yml"]
+        self.assertEqual(len(new), NUM_SIMS + 2)
+        new_only = {"simulations": {"../configs/nexus.yml": {
+            k: v for k, v in new.items() if k not in old}}}
+        checked = 0
+        for _, _, rep_config in replicate_configs(new_only, self.out_dir):
+            for path in data_paths(rep_config):
+                self.assertTrue(is_nexus(path), msg = path)
+                nchar, _ = read_nexus_matrix(path)
+                self.assertLessEqual(nchar, NEXUS_NUMBER_OF_LOCI)
+                checked += 1
+        self.assertEqual(checked, 2 * 2 * 3)
+
+
+@requires_ecoevolity
+class VetPriorRelaxTestCase(StudyTestCase):
+
+    def setUp(self):
+        self.temp_fs, self.base = self.make_study()
+        self.out_dir = os.path.join(self.base, "vet")
+
+    def tearDown(self):
+        self.remove_study(self.temp_fs)
+
+    def vet(self, *extra_args):
+        return run_cli(vet_cli.main, [
+            "-e", ECOEVOLITY_DIR,
+            "-r", 2,
+            "-p", 2,
+            "--seed", 3,
+            "--plot-ext", "png",
+            "-o", self.out_dir,
+            *extra_args,
+            os.path.join(self.base, "configs", "missing.yml"),
+        ])
+
+    def test_missing_column_needs_relax_missing_sites(self):
+        # ecoevolity reads the data even when ignoring them
+        with self.assertRaises(errors.PycoevolityError):
+            self.vet()
+        self.vet("--relax-missing-sites")
+        self.assertTrue(os.path.isfile(os.path.join(self.out_dir,
+            "missing-prior-cmf-comparison-nevents.png")))
+
+
 class ArgumentValidationTestCase(unittest.TestCase):
     """Counts that must be positive are rejected by the argument parser."""
 
@@ -568,6 +957,32 @@ class ArgumentValidationTestCase(unittest.TestCase):
                 self.assert_rejected(prep_cli.main,
                     [opt, 0, "-c", self.config, self.config])
 
+    def prep_argv(self, *args):
+        return [*args, "-c", self.config, self.config]
+
+    def test_max_one_variable_site_per_locus_needs_loci(self):
+        self.assert_rejected(prep_cli.main,
+            self.prep_argv("--max-one-variable-site-per-locus"))
+        self.assert_rejected(prep_cli.main,
+            self.prep_argv("--max-one-variable-site-per-locus",
+                "--locus-size", 1))
+
+    def test_singleton_sample_probability_range(self):
+        for p in ("-0.1", "1.5", "2", "x"):
+            with self.subTest(p = p):
+                self.assert_rejected(prep_cli.main,
+                    self.prep_argv("--singleton-sample-probability", p))
+
+    def test_locus_size_must_be_positive(self):
+        for n in ("0", "-1", "1.5"):
+            with self.subTest(n = n):
+                self.assert_rejected(prep_cli.main,
+                    self.prep_argv("--locus-size", n))
+
+    def test_number_of_prior_draws_is_removed(self):
+        self.assert_rejected(prep_cli.main,
+            self.prep_argv("--number-of-prior-draws", 10))
+
     def test_analyze_sims(self):
         for opt in ("-p", "-a"):
             with self.subTest(opt = opt):
@@ -580,6 +995,380 @@ class ArgumentValidationTestCase(unittest.TestCase):
         for opt in ("-r", "-p"):
             with self.subTest(opt = opt):
                 self.assert_rejected(vet_cli.main, [opt, 0, self.config])
+
+
+class PrepSimsOptionsTestCase(unittest.TestCase):
+    """
+    pyco-eco-prep-sims with `pycoevolity.ecoevolity.prepare_simulations`
+    mocked (to record its arguments and return no simulations), so no
+    programs are run. A fake (empty, executable) 'ecoevolity' is given with
+    -e.
+    """
+
+    def setUp(self):
+        self.temp_fs = TempFileSystem(
+            parent = package_paths.test_path(),
+            prefix = "PycoevolityTestTemp-")
+        self.base = self.temp_fs.base_dir
+        self.eco_dir = os.path.join(self.base, "bin")
+        os.mkdir(self.eco_dir)
+        exe = os.path.join(self.eco_dir, "ecoevolity")
+        with open(exe, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(exe, 0o755)
+        self.out_dir = os.path.join(self.base, "out")
+        self.json_path = os.path.join(self.out_dir, "simulation-data.json")
+        self.sim_config = os.path.join(STUDY_DIR, "configs", "nexus.yml")
+        self.infer_configs = [
+            os.path.join(STUDY_DIR, "configs", c)
+                for c in ("nexus.yml", "exp.yml")]
+
+    def tearDown(self):
+        StudyTestCase.remove_study(self.temp_fs)
+
+    def run_prep(self, argv):
+        with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
+                return_value = {}) as prep:
+            run_cli(prep_cli.main, argv)
+        self.assertEqual(prep.call_count, 1)
+        return prep.call_args.kwargs
+
+    def new_study(self, *extra_args):
+        return self.run_prep([
+            "-e", self.eco_dir,
+            "-c", self.sim_config,
+            "--seed", 5,
+            "-o", self.out_dir,
+            *extra_args,
+            *self.infer_configs,
+        ])
+
+    def read_json(self):
+        with open(self.json_path) as f:
+            return json.load(f)
+
+    def assert_simco_kwargs(self, kwargs, options):
+        for key, kwarg in SIMCO_KWARGS.items():
+            self.assertIn(kwarg, kwargs)
+            if options[key] is None:
+                self.assertIsNone(kwargs[kwarg], msg = kwarg)
+            else:
+                self.assertEqual(kwargs[kwarg], options[key], msg = kwarg)
+                self.assertEqual(type(kwargs[kwarg]), type(options[key]),
+                    msg = kwarg)
+
+    def test_defaults(self):
+        kwargs = self.new_study()
+        self.assert_simco_kwargs(kwargs, DEFAULT_SIMCO_OPTIONS)
+        d = self.read_json()
+        self.assertEqual(d["simcoevolity_options"], DEFAULT_SIMCO_OPTIONS)
+        self.assertNotIn("number_of_prior_draws", d)
+
+    def test_each_option(self):
+        cases = (
+            (["--singleton-sample-probability", "0.25"],
+                {"singleton_sample_probability": 0.25}),
+            (["--singleton-sample-probability", "0"],
+                {"singleton_sample_probability": 0.0}),
+            (["--singleton-sample-probability", "1"],
+                {"singleton_sample_probability": 1.0}),
+            (["--locus-size", "50"], {"locus_size": 50}),
+            (["--locus-size", "1"], {"locus_size": 1}),
+            (["--charsets"], {"charsets": True}),
+            (["--nexus"], {"nexus": True}),
+            (["--relax-constant-sites"], {"relax_constant_sites": True}),
+            (["--relax-missing-sites"], {"relax_missing_sites": True}),
+            (["--relax-triallelic-sites"], {"relax_triallelic_sites": True}),
+            (["--max-one-variable-site-per-locus", "--charsets"],
+                {"max_one_variable_site_per_locus": True, "charsets": True}),
+            (["--max-one-variable-site-per-locus", "--locus-size", "2"],
+                {"max_one_variable_site_per_locus": True, "locus_size": 2}),
+        )
+        for args, changed in cases:
+            with self.subTest(args = args):
+                if os.path.exists(self.json_path):
+                    os.remove(self.json_path)
+                expected = dict(DEFAULT_SIMCO_OPTIONS)
+                expected.update(changed)
+                kwargs = self.new_study(*args)
+                self.assert_simco_kwargs(kwargs, expected)
+                d = self.read_json()
+                self.assertEqual(d["simcoevolity_options"], expected)
+                self.assertNotIn("number_of_prior_draws", d)
+
+    def test_all_options(self):
+        expected = {
+            "singleton_sample_probability": 0.75,
+            "locus_size": 100,
+            "max_one_variable_site_per_locus": True,
+            "charsets": True,
+            "nexus": True,
+            "relax_constant_sites": True,
+            "relax_missing_sites": True,
+            "relax_triallelic_sites": True,
+        }
+        kwargs = self.new_study(
+            "--singleton-sample-probability", "0.75",
+            "--locus-size", "100",
+            "--max-one-variable-site-per-locus",
+            "--charsets",
+            "--nexus",
+            "--relax-constant-sites",
+            "--relax-missing-sites",
+            "--relax-triallelic-sites",
+        )
+        self.assert_simco_kwargs(kwargs, expected)
+        d = self.read_json()
+        self.assertEqual(d["simcoevolity_options"], expected)
+        # The other settings are recorded as before
+        self.assertEqual(d["seeds"], [5])
+        self.assertEqual(d["number_of_chains"], 2)
+        self.assertEqual(d["burnin"], 101)
+        self.assertEqual(d["simulations"], {})
+
+    def make_previous_study(self, simco_options = "default", **extra):
+        """
+        Write a hand-made simulation-data file (and empty simulation-files
+        directory) as an earlier run would have.
+        """
+        os.makedirs(os.path.join(self.out_dir, "simulation-files"),
+            exist_ok = True)
+        d = {
+            "seeds": [5],
+            "simulation_configs": [
+                os.path.relpath(self.sim_config, self.out_dir)],
+            "inference_configs": [
+                os.path.relpath(p, self.out_dir) for p in self.infer_configs],
+            "number_of_chains": 3,
+            "burnin": 7,
+            "simulation_files_dir": "simulation-files",
+            "simulations": {},
+        }
+        if simco_options == "default":
+            d["simcoevolity_options"] = dict(DEFAULT_SIMCO_OPTIONS)
+        elif simco_options is not None:
+            d["simcoevolity_options"] = simco_options
+        d.update(extra)
+        with open(self.json_path, "w") as f:
+            json.dump(d, f, indent = 4)
+        return d
+
+    def append(self, *extra_args):
+        return self.run_prep([
+            "-e", self.eco_dir,
+            "--seed", 6,
+            *extra_args,
+            "--append-to", self.json_path,
+        ])
+
+    def test_append_uses_recorded_options(self):
+        options = {
+            "singleton_sample_probability": 0.5,
+            "locus_size": 20,
+            "max_one_variable_site_per_locus": True,
+            "charsets": False,
+            "nexus": True,
+            "relax_constant_sites": True,
+            "relax_missing_sites": False,
+            "relax_triallelic_sites": True,
+        }
+        self.make_previous_study(simco_options = options)
+        kwargs = self.append("-s", 3, "-p", 2)
+        self.assert_simco_kwargs(kwargs, options)
+        self.assertEqual(kwargs["number_of_sims"], 3)
+        self.assertEqual(kwargs["number_of_procs"], 2)
+        self.assertEqual(kwargs["number_of_chains"], 3)
+        d = self.read_json()
+        self.assertEqual(d["seeds"], [5, 6])
+        self.assertEqual(d["simcoevolity_options"], options)
+        self.assertEqual(d["burnin"], 7)
+
+    def test_append_without_recorded_options(self):
+        # A file written before the options were recorded, with the
+        # number of prior draws that earlier versions wrote
+        self.make_previous_study(simco_options = None,
+            number_of_prior_draws = 1000)
+        kwargs = self.append()
+        self.assert_simco_kwargs(kwargs, DEFAULT_SIMCO_OPTIONS)
+        d = self.read_json()
+        self.assertEqual(d["seeds"], [5, 6])
+        self.assertEqual(d["number_of_prior_draws"], 1000)
+
+    def test_append_with_some_recorded_options(self):
+        self.make_previous_study(simco_options = {
+            "nexus": True,
+            "locus_size": 5,
+        })
+        kwargs = self.append()
+        expected = dict(DEFAULT_SIMCO_OPTIONS)
+        expected.update({"nexus": True, "locus_size": 5})
+        self.assert_simco_kwargs(kwargs, expected)
+
+    def assert_append_rejected(self, args, offending):
+        """
+        `offending`: for each offending option, the strings any one of which
+        names it in the error message.
+        """
+        self.make_previous_study()
+        with open(self.json_path) as f:
+            before = f.read()
+        sim_files_dir = os.path.join(self.out_dir, "simulation-files")
+        files_before = sorted(os.listdir(sim_files_dir))
+        out_files_before = sorted(os.listdir(self.out_dir))
+        err = io.StringIO()
+        with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
+                return_value = {}) as prep:
+            with contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as cm:
+                    prep_cli.main([str(a) for a in [
+                        "-e", self.eco_dir,
+                        "--seed", 6,
+                        *args,
+                        "--append-to", self.json_path,
+                    ]])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(prep.call_count, 0)
+        msg = err.getvalue()
+        self.assertIn("--append-to", msg)
+        for names in offending:
+            self.assertTrue(
+                any(re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", msg)
+                    for n in names),
+                msg = f"none of {names} in error message:\n{msg}")
+        with open(self.json_path) as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(sorted(os.listdir(sim_files_dir)), files_before)
+        self.assertEqual(sorted(os.listdir(self.out_dir)), out_files_before)
+        return msg
+
+    def test_append_with_inference_configs_is_error(self):
+        self.assert_append_rejected(self.infer_configs,
+            [("ECOEVOLITY-CONFIG-PATH", "config_paths")])
+
+    def test_append_with_unused_options_is_error(self):
+        cases = (
+            (["-c", self.sim_config], ("-c", "--sim-config")),
+            (["--sim-config", self.sim_config], ("-c", "--sim-config")),
+            (["-r", 3], ("-r", "--number-of-chains")),
+            # The default value
+            (["-r", 2], ("-r", "--number-of-chains")),
+            (["--number-of-chains", 2], ("-r", "--number-of-chains")),
+            (["-b", 10], ("-b", "--burnin")),
+            # The default value
+            (["-b", 101], ("-b", "--burnin")),
+            (["-o", os.path.join(self.base, "new-out")],
+                ("-o", "--output-dir")),
+        )
+        for args, names in cases:
+            with self.subTest(args = args):
+                self.assert_append_rejected(args, [names])
+                shutil.rmtree(self.out_dir)
+
+    def test_append_with_simcoevolity_options_is_error(self):
+        for opt, opt_args in SIMCO_OPTION_ARGS.items():
+            with self.subTest(option = opt):
+                self.assert_append_rejected([opt, *opt_args], [(opt,)])
+                shutil.rmtree(self.out_dir)
+        # Values equal to the defaults are rejected too
+        for args in (["--singleton-sample-probability", "1"],
+                ["--locus-size", "1"]):
+            with self.subTest(args = args):
+                self.assert_append_rejected(args, [(args[0],)])
+                shutil.rmtree(self.out_dir)
+
+    def test_append_with_several_unused_options_names_all(self):
+        self.assert_append_rejected(
+            [
+                "-r", 2,
+                "-b", 3,
+                "--nexus",
+                "--locus-size", 4,
+                "-c", self.sim_config,
+                *self.infer_configs,
+            ],
+            [
+                ("-r", "--number-of-chains"),
+                ("-b", "--burnin"),
+                ("--nexus",),
+                ("--locus-size",),
+                ("-c", "--sim-config"),
+                ("ECOEVOLITY-CONFIG-PATH", "config_paths"),
+            ])
+
+    def test_append_allowed_options(self):
+        self.make_previous_study()
+        kwargs = self.append(
+            "-s", 7,
+            "-p", 3,
+            "--number-of-sims", 7,
+            "--number-of-procs", 3,
+            "--ecoevolity-dir", self.eco_dir,
+        )
+        self.assertEqual(kwargs["number_of_sims"], 7)
+        self.assertEqual(kwargs["number_of_procs"], 3)
+        self.assertEqual(kwargs["eco_exe_dir"], self.eco_dir)
+        self.assertEqual(self.read_json()["seeds"], [5, 6])
+
+    def test_help_shows_defaults(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                prep_cli.main(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        help_text = out.getvalue()
+        # The help of each option, from its line to the next option's
+        for opt, default in (("-s", "100"), ("-r", "2"), ("-p", "4"),
+                ("-b", "101")):
+            with self.subTest(option = opt):
+                m = re.search(
+                    r"^  " + re.escape(opt) + r"[ ,].*?(?=^  -|^\S|\Z)",
+                    help_text, flags = re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m, msg = help_text)
+                block = m.group(0)
+                self.assertIn("default", block.lower())
+                self.assertRegex(block, r"(?<![\d.])" + default + r"(?!\d)")
+                # Not the placeholder of an option whose default is filled
+                # in after parsing
+                self.assertNotIn("default: None", block)
+        self.assertNotIn("--number-of-prior-draws", help_text)
+        for opt in SIMCO_OPTION_ARGS:
+            self.assertIn(opt, help_text)
+
+    def test_vet_prior_relax_options(self):
+        class Stop(Exception):
+            pass
+        config = os.path.join(STUDY_DIR, "configs", "missing.yml")
+        cases = (
+            ([], (False, False, False)),
+            (["--relax-constant-sites"], (True, False, False)),
+            (["--relax-missing-sites"], (False, True, False)),
+            (["--relax-triallelic-sites"], (False, False, True)),
+            (["--relax-constant-sites", "--relax-missing-sites",
+                "--relax-triallelic-sites"], (True, True, True)),
+        )
+        for args, expected in cases:
+            with self.subTest(args = args):
+                with mock.patch(
+                        "pycoevolity.ecoevolity.collect_prior_samples",
+                        side_effect = Stop) as collect:
+                    with self.assertRaises(Stop):
+                        run_cli(vet_cli.main, [
+                            "-e", self.eco_dir,
+                            "-o", os.path.join(self.base, "vet"),
+                            "--seed", 3,
+                            *args,
+                            config,
+                        ])
+                kwargs = collect.call_args.kwargs
+                self.assertEqual(
+                    (
+                        kwargs.get("relax_constant_sites", False),
+                        kwargs.get("relax_missing_sites", False),
+                        kwargs.get("relax_triallelic_sites", False),
+                    ),
+                    expected)
 
 
 class ViolinGridTitleTestCase(unittest.TestCase):
