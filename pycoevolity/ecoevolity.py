@@ -603,33 +603,38 @@ def get_comparison_map(
         to_sim_map[i] = j
     return to_sim_map
 
-def create_sim_configs(sim_config_path, inference_config_paths, comparison_maps):
+def create_sim_configs(sim_config_path, analyses, comparison_maps):
     """
-    Write a copy of each inference config that analyzes the data simulated
-    under the config at `sim_config_path` (written by simcoevolity).
+    Write a copy of the inference config of each analysis that analyzes the
+    data simulated under the config at `sim_config_path` (written by
+    simcoevolity).
 
-    `comparison_maps` is parallel to `inference_config_paths`; each is a dict
+    `analyses` is a sequence of `(analysis name, inference config path)`
+    pairs. `comparison_maps` is parallel to `analyses`; each is a dict
     mapping the index of each comparison of the inference config to the
     index of the matching comparison of the simulation config (as returned
     by `get_comparison_map`). The data path and data-format settings of each
     comparison are copied from the simulation config; all other settings
     come from the inference config.
+
+    The copy for an analysis is written to `<sim_config_path without
+    .yml>-<analysis name>.yml`. Returns a list of `(replicate config path,
+    analysis name)` pairs, in the order of `analyses`.
     """
-    inference_config_paths = list(inference_config_paths)
+    analyses = list(analyses)
     comparison_maps = list(comparison_maps)
-    if len(comparison_maps) != len(inference_config_paths):
+    if len(comparison_maps) != len(analyses):
         raise errors.PycoevolityError(
-            f"Expected {len(inference_config_paths)} comparison maps (one "
-            f"per inference config), but got {len(comparison_maps)}"
+            f"Expected {len(analyses)} comparison maps (one per analysis), "
+            f"but got {len(comparison_maps)}"
         )
     s_conf = eco_config.get_yaml_config(sim_config_path)
     s_conf_path_prefix = os.path.splitext(sim_config_path)[0]
     sim_infer_config_paths = []
-    for infer_conf_path, inf_to_sim_indices in zip(
-            inference_config_paths, comparison_maps):
+    for (analysis_name, infer_conf_path), inf_to_sim_indices in zip(
+            analyses, comparison_maps):
         i_conf = eco_config.get_yaml_config(infer_conf_path)
-        i_conf_name = os.path.splitext(os.path.basename(infer_conf_path))[0]
-        i_out_path = f"{s_conf_path_prefix}-{i_conf_name}.yml"
+        i_out_path = f"{s_conf_path_prefix}-{analysis_name}.yml"
         for i_idx, s_idx in inf_to_sim_indices.items():
             i_comp = i_conf["comparisons"][i_idx]["comparison"]
             s_comp = s_conf["comparisons"][s_idx]["comparison"]
@@ -644,12 +649,12 @@ def create_sim_configs(sim_config_path, inference_config_paths, comparison_maps)
             ):
                 i_comp[key] = s_comp[key]
         eco_config.write_yaml_config(i_conf, i_out_path)
-        sim_infer_config_paths.append((i_out_path, infer_conf_path))
+        sim_infer_config_paths.append((i_out_path, analysis_name))
     return sim_infer_config_paths
 
 def run_simcoevolity(
     sim_config_path,
-    infer_config_paths,
+    analyses,
     seed,
     output_dir,
     number_of_replicates,
@@ -667,6 +672,19 @@ def run_simcoevolity(
     compress_true_values_paths = True,
     extra_returns = [],
 ):
+    """
+    Simulate `number_of_replicates` data sets under the config at
+    `sim_config_path` with simcoevolity, and write the replicate inference
+    config of each analysis for each data set (see `create_sim_configs`).
+
+    `analyses` is a sequence of `(analysis name, inference config path)`
+    pairs, and `comparison_maps` is parallel to it. Paths are relative to
+    `working_dir` when one is given.
+
+    Returns `(run_time, replicates, *extra_returns)`, where `replicates` has
+    one `(true-values path, ((replicate config path, analysis name), ...))`
+    pair per simulated data set.
+    """
     out_dir = output_dir
     if working_dir:
         out_dir = os.path.abspath(
@@ -741,14 +759,19 @@ def run_simcoevolity(
         )
     sim_numbers = sorted([p.split("-")[-3] for p in true_val_paths])
     
+    # (analysis name, inference config path) pairs
+    analyses = [(name, path) for name, path in analyses]
     if working_dir:
-        infer_config_paths = [
-            os.path.abspath(
-                os.path.join(
-                    working_dir,
-                    p,
-                )
-            ) for p in infer_config_paths
+        analyses = [
+            (
+                name,
+                os.path.abspath(
+                    os.path.join(
+                        working_dir,
+                        p,
+                    )
+                ),
+            ) for name, p in analyses
         ]
     config_paths = []
     true_conf_paths = []
@@ -769,16 +792,16 @@ def run_simcoevolity(
         config_paths.append(conf_path)
         sim_infer_config_paths = create_sim_configs(
             sim_config_path = conf_path,
-            inference_config_paths = infer_config_paths,
+            analyses = analyses,
             comparison_maps = comparison_maps,
         )
         if working_dir:
             true_val_path = os.path.relpath(true_val_path, working_dir)
             sim_infer_config_paths = [
                 (
-                    os.path.relpath(c1, working_dir),
-                    os.path.relpath(c2, working_dir),
-                ) for c1, c2 in sim_infer_config_paths
+                    os.path.relpath(c, working_dir),
+                    analysis_name,
+                ) for c, analysis_name in sim_infer_config_paths
             ]
         true_conf_paths.append(
             (true_val_path, tuple(sim_infer_config_paths))
@@ -937,50 +960,79 @@ def run_sumcoevolity(
 
 def prepare_simulations(
     rng,
-    sim_configs,
-    infer_configs,
+    study,
     output_dir,
     working_dir = None,
     eco_exe_dir = None,
     number_of_sims = 100,
     number_of_procs = 4,
-    number_of_chains = 2,
-    singleton_sample_prob = None,
-    locus_size = None,
-    max_one_variable_site_per_locus = False,
-    charsets = False,
-    relax_constant_sites = False,
-    relax_missing_sites = False,
-    relax_triallelic_sites = False,
-    output_nexus = False,
 ):
+    """
+    Simulate `number_of_sims` data sets under each simulation of `study`
+    with simcoevolity, write the replicate inference config of each analysis
+    of each simulated data set, and draw the seeds of the analyses' chains.
+
+    `study` is a dict of study settings in the format returned by
+    `pycoevolity.sim_study.parse_study_file` (as recorded under "study" in a
+    simulation-data file); its config paths are relative to `working_dir`
+    (or absolute). `output_dir` (relative to `working_dir`) is where
+    simcoevolity writes its files.
+
+    Returns a dict: simulation name -> true-values path -> {"analyses":
+    analysis name -> {"replicate_inference_config", "variable_sites",
+    "chains", "sumcoevolity"}}.
+    """
+    simulations = list(study["simulations"])
+    analyses = list(study["analyses"])
+    number_of_chains = study["number_of_chains"]
+    relax_keys = (
+        "relax_constant_sites",
+        "relax_missing_sites",
+        "relax_triallelic_sites",
+    )
+    # Only the labels of the inference configs are needed (their data are
+    # never analyzed), so they are read with every relax option
+    infer_relax = (True, True, True)
+
     # Match the comparisons of every inference config to those of every
     # simulation config by their population labels (as reported by
     # ecoevolity), before running simcoevolity, so problems with the configs
-    # or data are found before any simulating. Each config is read once.
-    # This does not draw from `rng`.
+    # or data are found before any simulating. Each config is read once per
+    # set of relax options. This does not draw from `rng`.
     labels = {}
-    for config_path in list(sim_configs) + list(infer_configs):
-        if config_path in labels:
-            continue
-        labels[config_path] = get_population_labels(
-            config_path = config_path,
-            eco_exe_dir = eco_exe_dir,
-            working_dir = working_dir,
-            relax_constant_sites = relax_constant_sites,
-            relax_missing_sites = relax_missing_sites,
-            relax_triallelic_sites = relax_triallelic_sites,
-        )
+    def get_labels(config_path, relax):
+        key = (config_path, relax)
+        if not key in labels:
+            labels[key] = get_population_labels(
+                config_path = config_path,
+                eco_exe_dir = eco_exe_dir,
+                working_dir = working_dir,
+                relax_constant_sites = relax[0],
+                relax_missing_sites = relax[1],
+                relax_triallelic_sites = relax[2],
+            )
+        return labels[key]
+    sim_relax = {}
+    for sim in simulations:
+        opts = sim["simcoevolity_options"]
+        sim_relax[sim["name"]] = tuple(bool(opts[k]) for k in relax_keys)
+        get_labels(sim["config"], sim_relax[sim["name"]])
+    for analysis in analyses:
+        get_labels(analysis["config"], infer_relax)
     comparison_maps = {}
-    for sim_config in sim_configs:
-        comparison_maps[sim_config] = tuple(
+    for sim in simulations:
+        comparison_maps[sim["name"]] = tuple(
             get_comparison_map(
-                simulation_labels = labels[sim_config],
-                inference_labels = labels[infer_config],
-                simulation_config = sim_config,
-                inference_config = infer_config,
-            ) for infer_config in infer_configs
+                simulation_labels = get_labels(sim["config"],
+                    sim_relax[sim["name"]]),
+                inference_labels = get_labels(analysis["config"],
+                    infer_relax),
+                simulation_config = sim["config"],
+                inference_config = analysis["config"],
+            ) for analysis in analyses
         )
+    analysis_configs = tuple(
+        (analysis["name"], analysis["config"]) for analysis in analyses)
 
     if number_of_procs > number_of_sims:
         number_of_procs = number_of_sims
@@ -1004,8 +1056,10 @@ def prepare_simulations(
     task_kwargs = []
     results = {}
     used_sim_seeds = set()
-    for sim_config in sim_configs:
-        results[sim_config] = {}
+    for sim in simulations:
+        sim_name = sim["name"]
+        opts = sim["simcoevolity_options"]
+        results[sim_name] = {}
         for num_reps in num_sims_args:
             # simcoevolity's output files are named by seed, so each seed
             # must be new; draw again in the (unlikely) event of a collision
@@ -1013,31 +1067,31 @@ def prepare_simulations(
             while sim_seed_is_used(seed, used_sim_seeds):
                 seed = pycoevolity.rng_utils.get_safe_seed(rng)
             used_sim_seeds.add(seed)
-            results[sim_config][seed] = []
+            results[sim_name][seed] = []
             task_kwargs.append(dict(
-                sim_config_path = sim_config,
-                infer_config_paths = infer_configs,
+                sim_config_path = sim["config"],
+                analyses = analysis_configs,
                 seed = seed,
                 output_dir = output_dir,
                 number_of_replicates = num_reps,
-                comparison_maps = comparison_maps[sim_config],
+                comparison_maps = comparison_maps[sim_name],
                 working_dir = working_dir,
                 eco_exe_dir = eco_exe_dir,
-                singleton_sample_prob = singleton_sample_prob,
-                locus_size = locus_size,
-                max_one_variable_site_per_locus = max_one_variable_site_per_locus,
-                charsets = charsets,
-                relax_constant_sites = relax_constant_sites,
-                relax_missing_sites = relax_missing_sites,
-                relax_triallelic_sites = relax_triallelic_sites,
-                output_nexus = output_nexus,
+                singleton_sample_prob = opts["singleton_sample_probability"],
+                locus_size = opts["locus_size"],
+                max_one_variable_site_per_locus = opts["max_one_variable_site_per_locus"],
+                charsets = opts["charsets"],
+                relax_constant_sites = opts["relax_constant_sites"],
+                relax_missing_sites = opts["relax_missing_sites"],
+                relax_triallelic_sites = opts["relax_triallelic_sites"],
+                output_nexus = opts["nexus"],
                 compress_true_values_paths = True,
-                extra_returns = (sim_config, seed),
+                extra_returns = (sim_name, seed),
             ))
 
     def record(ret):
-        run_time, true_val_config_paths, sim_config, seed = ret
-        results[sim_config][seed].extend(true_val_config_paths)
+        run_time, true_val_config_paths, sim_name, seed = ret
+        results[sim_name][seed].extend(true_val_config_paths)
 
     run_in_threads(
         func = run_simcoevolity,
@@ -1048,19 +1102,21 @@ def prepare_simulations(
     )
 
     ret = {}
-    for sim_config in sim_configs:
-        ret[sim_config] = {}
-        for seed in results[sim_config]:
-            true_val_config_paths = results[sim_config][seed]
-            for true_val_path, inf_config_paths in true_val_config_paths:
-                ret[sim_config][true_val_path] = {}
-                ret[sim_config][true_val_path]["analyses"] = {}
-                ret[sim_config][true_val_path]["variable_sites"] = None
-                for rep_inf_conf, orig_inf_conf in inf_config_paths:
-                    assert not orig_inf_conf in ret[sim_config][true_val_path]["analyses"]
+    for sim in simulations:
+        sim_name = sim["name"]
+        ret[sim_name] = {}
+        for seed in results[sim_name]:
+            true_val_config_paths = results[sim_name][seed]
+            for true_val_path, rep_config_paths in true_val_config_paths:
+                ret[sim_name][true_val_path] = {}
+                ret[sim_name][true_val_path]["analyses"] = {}
+                rep_analyses = ret[sim_name][true_val_path]["analyses"]
+                for rep_inf_conf, analysis_name in rep_config_paths:
+                    assert not analysis_name in rep_analyses
                     analysis = {}
-                    ret[sim_config][true_val_path]["analyses"][orig_inf_conf] = analysis
+                    rep_analyses[analysis_name] = analysis
                     analysis["replicate_inference_config"] = rep_inf_conf
+                    analysis["variable_sites"] = None
                     analysis["chains"] = {}
                     for chain_idx in range(number_of_chains):
                         # The chains' output files are named by seed, so
@@ -1073,8 +1129,8 @@ def prepare_simulations(
                             "state_log_path" : None,
                         }
                     # Not used (analyze-sims no longer runs sumcoevolity), but
-                    # kept so the files stay compatible (and the same seed
-                    # yields the same simulations and chain seeds)
+                    # kept (and the same seed yields the same simulations and
+                    # chain seeds)
                     analysis["sumcoevolity"] = {
                         "seed" : pycoevolity.rng_utils.get_safe_seed(rng),
                         "nevents_summary_path" : None,
@@ -1086,7 +1142,7 @@ def _variable_sites_by_labels(variable_sites):
     """
     Return a dict mapping the frozenset of population labels of each
     comparison to its number of variable sites, from a list in the format of
-    the "variable_sites" of a simulated data set (dicts with
+    the "variable_sites" of an analysis of a simulated data set (dicts with
     "population_labels" and "number_of_variable_sites").
     """
     return {
@@ -1103,34 +1159,21 @@ def _format_variable_sites(variable_sites):
 def check_simulation_data_format(results, path = None):
     """
     Raise SimulationStudyError if the simulation data `results` (as loaded
-    from the JSON file written by `pyco-eco-prep-sims`) is in the format
-    written by development versions of pycoevolity before the numbers of
-    variable sites were recorded with the population labels of their
-    comparisons (i.e., if the file lacks the key "simcoevolity_options", or
-    any simulated data set has the key "numbers_of_variable_sites" or lacks
-    the key "variable_sites").
+    from the JSON file written by `pyco-eco-prep-sims`) is in a format
+    written by development versions of pycoevolity before simulation studies
+    were defined by study files (i.e., if it lacks the key "study").
     """
-    def is_old_format():
-        # Files written before the simcoevolity options were recorded
-        if not "simcoevolity_options" in results:
-            return True
-        for sim_config, sims in results.get("simulations", {}).items():
-            for true_vals_path, rep_data in sims.items():
-                if (("numbers_of_variable_sites" in rep_data) or
-                        (not "variable_sites" in rep_data)):
-                    return True
-        return False
-
-    if is_old_format():
-        file_str = "The simulation-data file"
-        if path:
-            file_str = f"The simulation-data file '{path}'"
-        raise errors.SimulationStudyError(
-            f"{file_str} was written by a development version of "
-            "pycoevolity whose simulation-data format is no longer "
-            "supported; the study needs to be prepared again with "
-            "pyco-eco-prep-sims"
-        )
+    if isinstance(results, dict) and ("study" in results):
+        return
+    file_str = "The simulation-data file"
+    if path:
+        file_str = f"The simulation-data file '{path}'"
+    raise errors.SimulationStudyError(
+        f"{file_str} was written by a development version of "
+        "pycoevolity whose simulation-data format is no longer "
+        "supported (it has no \"study\" entry); the study needs to be "
+        "prepared again (from a study file) with pyco-eco-prep-sims"
+    )
 
 def run_analyses_on_sims(
     sim_data,
@@ -1145,9 +1188,15 @@ def run_analyses_on_sims(
     output_dir = None,
 ):
     """
-    Run the ecoevolity chains of `sim_data` that do not have a state log yet,
-    and record the run time, state log path, and numbers of variable sites
-    of each finished chain in `sim_data`.
+    Run the ecoevolity chains of `sim_data` (the "simulations" of a
+    simulation-data file: simulation name -> true-values path ->
+    {"analyses": analysis name -> analysis}) that do not have a state log
+    yet, and record the run time and state log path of each finished chain,
+    and the numbers of variable sites of each analysis, in `sim_data`.
+
+    The numbers of variable sites of an analysis are recorded by its first
+    chain to finish; those of its other chains must match them (compared by
+    the population labels of the comparisons).
 
     The chains are run in `number_of_procs` threads (each runs an ecoevolity
     process), and are recorded as they finish (in any order). If this is
@@ -1160,7 +1209,7 @@ def run_analyses_on_sims(
     """
     total_num_runs = 0
     out_dir = None
-    for sim_config, rep_data in sim_data.items():
+    for sim_name, rep_data in sim_data.items():
         for true_val_path, results_info in rep_data.items():
             if out_dir is None:
                 if working_dir:
@@ -1174,8 +1223,8 @@ def run_analyses_on_sims(
                     out_dir = os.path.abspath(
                         os.path.dirname(true_val_path),
                     )
-            for inf_config, inf_data in results_info["analyses"].items():
-                for seed, chain_info in inf_data["chains"].items():
+            for analysis_name, analysis in results_info["analyses"].items():
+                for seed, chain_info in analysis["chains"].items():
                     if not chain_info["state_log_path"]:
                         total_num_runs += 1
 
@@ -1187,39 +1236,39 @@ def run_analyses_on_sims(
 
     def record(ret):
         (run_time, variable_sites, state_log_path,
-            sim_config, true_path, inf_config, seed) = ret
-        rep = sim_data[sim_config][true_path]
+            sim_name, true_path, analysis_name, seed) = ret
+        analysis = sim_data[sim_name][true_path]["analyses"][analysis_name]
         new_var_sites = [
             {
                 "population_labels" : list(labels),
                 "number_of_variable_sites" : n,
             } for labels, n in variable_sites
         ]
-        if rep["variable_sites"] is None:
-            rep["variable_sites"] = new_var_sites
+        if analysis.get("variable_sites") is None:
+            analysis["variable_sites"] = new_var_sites
         else:
-            # The comparisons of the analyses of a data set can be in
-            # different orders, so compare the counts by population labels
-            if (_variable_sites_by_labels(rep["variable_sites"]) !=
+            # Compare the counts by population labels
+            if (_variable_sites_by_labels(analysis["variable_sites"]) !=
                     _variable_sites_by_labels(new_var_sites)):
                 raise errors.EcoevolityRunError(
                     f"Numbers of variable sites "
                     f"({_format_variable_sites(new_var_sites)}) from "
-                    f"analysis with seed {seed} of '{true_path}' do not "
-                    f"match those of other analyses "
-                    f"({_format_variable_sites(rep['variable_sites'])})"
+                    f"the chain with seed {seed} of analysis "
+                    f"'{analysis_name}' of '{true_path}' do not match those "
+                    f"of the analysis's other chains "
+                    f"({_format_variable_sites(analysis['variable_sites'])})"
                 )
-        chain = rep["analyses"][inf_config]["chains"][seed]
+        chain = analysis["chains"][seed]
         assert not chain["state_log_path"]
         chain["run_time"] = run_time
         chain["state_log_path"] = state_log_path
 
     task_kwargs = []
-    for sim_config, rep_data in sim_data.items():
+    for sim_name, rep_data in sim_data.items():
         for true_vals_path, results_info in rep_data.items():
-            for orig_inf_config, inf_data in results_info["analyses"].items():
-                rep_inf_config = inf_data["replicate_inference_config"]
-                for seed, chain_info in inf_data["chains"].items():
+            for analysis_name, analysis in results_info["analyses"].items():
+                rep_inf_config = analysis["replicate_inference_config"]
+                for seed, chain_info in analysis["chains"].items():
                     if not chain_info["state_log_path"]:
                         task_kwargs.append(dict(
                             config_path = rep_inf_config,
@@ -1234,8 +1283,8 @@ def run_analyses_on_sims(
                             timeout = timeout,
                             max_num_attempts = max_num_attempts,
                             compress_log_path = True,
-                            extra_returns = (sim_config, true_vals_path,
-                                orig_inf_config, seed),
+                            extra_returns = (sim_name, true_vals_path,
+                                analysis_name, seed),
                         ))
     assert len(task_kwargs) == total_num_runs
     if total_num_runs < 1:
@@ -1258,14 +1307,20 @@ def add_sumcoevolity_to_results(
     burnin = 0,
     number_of_procs = 4,
 ):
+    """
+    Run sumcoevolity on the chains of each analysis of `sim_data` (the
+    "simulations" of a simulation-data file) that does not have sumcoevolity
+    results yet, with the analysis's replicate inference config, and record
+    the paths of the results in the analysis's "sumcoevolity" entry.
+    """
     total_num_runs = 0
     out_dir = None
-    for sim_config, rep_data in sim_data.items():
+    for sim_name, rep_data in sim_data.items():
         for true_val_path, results_info in rep_data.items():
             if out_dir is None:
                 out_dir = os.path.dirname(true_val_path)
-            for inf_config, inf_data in results_info["analyses"].items():
-                if not inf_data["sumcoevolity"]["nevents_summary_path"]:
+            for analysis_name, analysis in results_info["analyses"].items():
+                if not analysis["sumcoevolity"]["nevents_summary_path"]:
                     total_num_runs += 1
 
     if number_of_procs > total_num_runs:
@@ -1276,9 +1331,9 @@ def add_sumcoevolity_to_results(
 
     nchains = None
     task_kwargs = []
-    for sim_config, rep_data in sim_data.items():
+    for sim_name, rep_data in sim_data.items():
         for true_vals_path, infer_info in rep_data.items():
-            for config_path, results_info in infer_info["analyses"].items():
+            for analysis_name, results_info in infer_info["analyses"].items():
                 if not results_info["sumcoevolity"]["nevents_summary_path"]:
                     state_log_paths = [results_info["chains"][seed]["state_log_path"] for seed in results_info["chains"]]
                     if nchains is None:
@@ -1286,7 +1341,7 @@ def add_sumcoevolity_to_results(
                     else:
                         assert nchains == len(state_log_paths)
                     task_kwargs.append(dict(
-                        config_path = config_path,
+                        config_path = results_info["replicate_inference_config"],
                         input_state_log_paths = state_log_paths,
                         seed = results_info["sumcoevolity"]["seed"],
                         output_dir = output_dir,
@@ -1295,14 +1350,14 @@ def add_sumcoevolity_to_results(
                         eco_exe_dir = eco_exe_dir,
                         burnin = burnin,
                         compress_results = True,
-                        extra_returns = (sim_config, true_vals_path, config_path),
+                        extra_returns = (sim_name, true_vals_path, analysis_name),
                     ))
     assert len(task_kwargs) == total_num_runs
 
     def record(ret):
         (res, nevents_results_path, model_results_path,
-            sim_config, true_vals_path, inf_config) = ret
-        sumco = sim_data[sim_config][true_vals_path]["analyses"][inf_config]["sumcoevolity"]
+            sim_name, true_vals_path, analysis_name) = ret
+        sumco = sim_data[sim_name][true_vals_path]["analyses"][analysis_name]["sumcoevolity"]
         sumco["nevents_summary_path"] = nevents_results_path
         sumco["model_summary_path"] = model_results_path
 
@@ -1336,8 +1391,8 @@ def parse_true_values(true_values_path):
 
 def parse_sim_rep_results(
     sim_id,
-    sim_config_name,
-    inference_config_name,
+    simulation_label,
+    analysis_label,
     true_values,
     state_log_paths,
     run_times,
@@ -1345,16 +1400,16 @@ def parse_sim_rep_results(
     variable_sites = None,
     include_time_in_coal_units = True,
     burnin = 0,
-    config_labels = None,
     interval_percent = 95,
     model_distance_stat = 'edit',
 ):
+    """
+    Summarize the chains (`state_log_paths`) of one analysis of one
+    simulated data set, and return a dict with one summary row of the
+    results-summary table. The row's "simulation" and "analysis" are
+    `simulation_label` and `analysis_label`.
+    """
     assert len(run_times) == len(state_log_paths)
-    if not config_labels:
-        config_labels = {
-            sim_config_name : sim_config_name,
-            inference_config_name : inference_config_name,
-        }
     nchains = len(state_log_paths)
     # The summary statistics (e.g., the ESS) need at least 2 samples per chain
     min_samples = 2
@@ -1365,8 +1420,8 @@ def parse_sim_rep_results(
                 f"The state log '{log_path}' has {nsamples} samples, so the "
                 f"burn-in of {burnin} samples leaves fewer than the "
                 f"{min_samples} samples per chain needed to summarize it; "
-                f"the burn-in was set with -b/--burnin of pyco-eco-prep-sims "
-                f"and is recorded in the simulation-data file"
+                f"the burn-in was set with 'burnin' in the study file and "
+                f"is recorded in the simulation-data file"
             )
     post_sample = pycoevolity.posterior.PosteriorSample(
         state_log_paths,
@@ -1375,10 +1430,8 @@ def parse_sim_rep_results(
     )
     results = {
         'simulation_id': sim_id,
-        'simulation_config' : config_labels.get(
-            sim_config_name, sim_config_name),
-        'inference_config': config_labels.get(
-            inference_config_name, inference_config_name),
+        'simulation' : simulation_label,
+        'analysis' : analysis_label,
         'mean_run_time' : sum(run_times) / len(run_times),
         'median_run_time' : pycoevolity.stats.median(run_times),
         'min_run_time' : min(run_times),
@@ -1681,41 +1734,41 @@ def parse_sim_id(true_values_path):
 
 def parse_sim_results(
     results_path,
-    config_labels = None,
     include_time_in_coal_units = True,
     number_of_procs = 1,
     interval_percent = 95,
     model_distance_stat = 'edit',
 ):
+    """
+    Summarize the analyses of the simulation-data file at `results_path`
+    (written by `pyco-eco-prep-sims` and `pyco-eco-analyze-sims`), and
+    return a pandas DataFrame with one row per (simulated data set,
+    analysis). The "simulation" and "analysis" columns hold the labels of
+    the simulation and analysis from the study settings recorded in the
+    file. Rows are sorted by simulation label, simulation id, and analysis
+    label.
+    """
     results_dir = os.path.dirname(results_path)
     results = pycoevolity.fileio.load_json(results_path)
     check_simulation_data_format(results, path = results_path)
-    sim_configs = results["simulation_configs"]
-    if not pycoevolity.fileio.file_names_are_unique(sim_configs):
-        raise errors.SimulationStudyError(
-            "Simulation config file names are not unique"
-        )
-    inf_configs = results["inference_configs"]
-    if not pycoevolity.fileio.file_names_are_unique(inf_configs):
-        raise errors.SimulationStudyError(
-            "Inference config file names are not unique"
-        )
-    nchains = results["number_of_chains"]
-    burnin = results["burnin"]
+    study = results["study"]
+    sim_labels = {sim["name"] : sim["label"] for sim in study["simulations"]}
+    analysis_labels = {a["name"] : a["label"] for a in study["analyses"]}
+    nchains = study["number_of_chains"]
+    burnin = study["burnin"]
     parameter_names = None
 
     workers = []
     with _get_pool(number_of_procs) as pool:
-        for sim_conf, sims in results["simulations"].items():
-            if not sim_conf in sim_configs:
+        for sim_name, sims in results["simulations"].items():
+            if not sim_name in sim_labels:
                 raise errors.SimulationStudyError(
-                    f"Simulation config '{sim_conf}' is not listed in "
-                    "'simulation_configs'"
+                    f"Simulation '{sim_name}' is not one of the simulations "
+                    f"of the study recorded in '{results_path}'"
                 )
             for true_vals_path, rep_data in sims.items():
                 true_vals_path = get_result_path(true_vals_path, results_dir)
                 true_values = parse_true_values(true_vals_path)
-                variable_sites = rep_data["variable_sites"]
                 sim_id = parse_sim_id(os.path.basename(true_vals_path))
                 if not parameter_names:
                     parameter_names = get_free_parameter_labels(
@@ -1723,24 +1776,25 @@ def parse_sim_results(
                         results_dir,
                         include_time_in_coal_units = include_time_in_coal_units,
                     )
-                for analysis_conf, analysis_results in rep_data["analyses"].items():
-                    if not analysis_conf in inf_configs:
+                for analysis_name, analysis_results in rep_data["analyses"].items():
+                    if not analysis_name in analysis_labels:
                         raise errors.SimulationStudyError(
-                            f"Inference config '{analysis_conf}' is not "
-                            "listed in 'inference_configs'"
+                            f"Analysis '{analysis_name}' is not one of the "
+                            f"analyses of the study recorded in "
+                            f"'{results_path}'"
                         )
                     chains = analysis_results["chains"]
                     if len(chains) != nchains:
                         raise errors.SimulationStudyError(
-                            f"Expected {nchains} chains for analysis of "
-                            f"'{true_vals_path}' with '{analysis_conf}', but "
+                            f"Expected {nchains} chains for analysis "
+                            f"'{analysis_name}' of '{true_vals_path}', but "
                             f"found {len(chains)}"
                         )
                     for seed in chains:
                         if not chains[seed]["state_log_path"]:
                             raise errors.SimulationStudyError(
-                                f"Chain with seed {seed} for analysis of "
-                                f"'{true_vals_path}' with '{analysis_conf}' "
+                                f"Chain with seed {seed} of analysis "
+                                f"'{analysis_name}' of '{true_vals_path}' "
                                 "has not been run"
                             )
                     run_times = [chains[seed]["run_time"] for seed in chains]
@@ -1751,16 +1805,15 @@ def parse_sim_results(
                             parse_sim_rep_results,
                             args = (
                                 sim_id,
-                                os.path.basename(sim_conf),      # sim_config_name
-                                os.path.basename(analysis_conf), # inference_config_name
+                                sim_labels[sim_name],
+                                analysis_labels[analysis_name],
                                 true_values,
                                 log_paths,
                                 run_times,
                                 parameter_names,
-                                variable_sites,
+                                analysis_results.get("variable_sites"),
                                 include_time_in_coal_units,
                                 burnin,
-                                config_labels,
                                 interval_percent,
                                 model_distance_stat,
                             )
@@ -1784,31 +1837,31 @@ def parse_sim_results(
             f"{len(results)} of {num_workers} result parsing workers finished\n"
         )
     results.sort(key=operator.itemgetter(
-        'simulation_config',
+        'simulation',
         'simulation_id',
-        'inference_config',
+        'analysis',
     ))
     df = pd.DataFrame(results)
     return df
 
 def append_results(previous_results, new_results):
     """
-    Add the simulations in `new_results` (simulation config -> true values
+    Add the simulations in `new_results` (simulation name -> true values
     path -> simulation data) to `previous_results["simulations"]`.
 
     Raises SimulationStudyError, without modifying `previous_results`, if a
     simulation is already in `previous_results`.
     """
     prev_sims = previous_results["simulations"]
-    for sim_config, sim_reps in new_results.items():
+    for sim_name, sim_reps in new_results.items():
         for true_vals_path in sim_reps:
-            if true_vals_path in prev_sims.get(sim_config, {}):
+            if true_vals_path in prev_sims.get(sim_name, {}):
                 raise errors.SimulationStudyError(
-                    f"Simulation '{true_vals_path}' of config '{sim_config}' "
-                    "is already in the results"
+                    f"Simulated data set '{true_vals_path}' of simulation "
+                    f"'{sim_name}' is already in the results"
                 )
-    for sim_config, sim_reps in new_results.items():
-        if not sim_config in prev_sims:
-            prev_sims[sim_config] = {}
+    for sim_name, sim_reps in new_results.items():
+        if not sim_name in prev_sims:
+            prev_sims[sim_name] = {}
         for true_vals_path, infer_info in sim_reps.items():
-            prev_sims[sim_config][true_vals_path] = infer_info
+            prev_sims[sim_name][true_vals_path] = infer_info

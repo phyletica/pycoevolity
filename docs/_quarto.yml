@@ -37,6 +37,7 @@ website:
         - reference/index.qmd
         - section: "Simulation studies"
           contents:
+            - study-file.qmd
             - reference/pyco-eco-vet-prior.qmd
             - reference/pyco-eco-prep-sims.qmd
             - reference/pyco-eco-analyze-sims.qmd

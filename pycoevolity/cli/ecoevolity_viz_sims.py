@@ -22,7 +22,9 @@ def parse_cli_args(
     parser = argparse.ArgumentParser(
         description = (
             'Plot the results of a simulation study from the '
-            'results-summary.tsv.gz table created by pyco-eco-sum-sims.'
+            'results-summary.tsv.gz table created by pyco-eco-sum-sims. '
+            'In grids of plots, each row is a simulation and each column is '
+            'an analysis, titled with their labels from the study file.'
         ),
         formatter_class = pycoevolity.argparse_utils.SmartDefaultsHelpFormatter,
     )
@@ -39,21 +41,18 @@ def parse_cli_args(
         '-o', '--config-label-order',
         action = 'store',
         type = str,
-        metavar = "\'CONFIG-LABEL-1;CONFIG-LABEL-2;...\'",
+        metavar = "\'LABEL-1;LABEL-2;...\'",
         help = (
-            'An optional list of config labels that determines the order of '
-            'rows and columns of grids of plots. By default, the config labels '
+            'An optional list of the labels of the simulations and analyses '
+            '(the labels given in the study file, which default to their '
+            'names) that determines the order of the rows (simulations) and '
+            'columns (analyses) of grids of plots. By default, the labels '
             'should be separated by semi-colons (\';\'). '
-            'If your config labels contain semi-colons, you can specify a '
+            'If your labels contain semi-colons, you can specify a '
             'different separator using the '
             '\'-s\'/\'--label-sep\' argument. '
-            'If you used the \'-l\'/\'--config-label-file\' option with '
-            'pyco-eco-sum-sims, the labels you provide with this argument '
-            'should match the labels in the config label file. '
-            'Otherwise the labels should match the name '
-            'of the config files (NOT the paths). '
             'If you are not sure, you can check the values in the '
-            '\'simulation_config\' and \'inference_config\' columns of the '
+            '\'simulation\' and \'analysis\' columns of the '
             'results-summary.tsv.gz file; your labels should match the labels '
             'in these columns. '
             'If your labels, or separations between them, include spaces, you '
@@ -66,23 +65,16 @@ def parse_cli_args(
         action = 'append',
         type = str,
         nargs = 2,
-        metavar = ("INFERENCE-CONFIG-LABEL-1", "INFERENCE-CONFIG-LABEL-2"),
+        metavar = ("ANALYSIS-LABEL-1", "ANALYSIS-LABEL-2"),
         help = (
             'This option takes two arguments: '
-            'Two inference config labels. '
-            'If provided, statistical tests comparing the results under these '
-            'two configs will be performed, and the results will be annotated '
-            'on some of the plots. '
-            'If you used the \'-l\'/\'--config-label-file\' option with '
-            'pyco-eco-sum-sims, the labels you provide with this argument '
-            'should match the labels in the config label file. '
-            'Otherwise the labels should match the name '
-            'of the config files (NOT the paths). '
-            'If you are not sure, you can check the values in the '
-            '\'simulation_config\' and \'inference_config\' columns of the '
-            'results-summary.tsv.gz file; your labels should match the labels '
-            'in these columns. '
-            'Note, you need to quote config labels that have spaces. '
+            'the labels of two analyses (as given in the study file, or '
+            'their names if they have no labels; these are the values of '
+            'the \'analysis\' column of the results-summary.tsv.gz file). '
+            'If provided, statistical tests comparing the results of these '
+            'two analyses will be performed, and the results will be '
+            'annotated on some of the plots. '
+            'Note, you need to quote labels that have spaces. '
             'This option can be used multiple times to specify multiple '
             'statistical comparisons.'
         ),
@@ -93,7 +85,7 @@ def parse_cli_args(
         type = str,
         default = ';',
         help = (
-            'The character used to separate config labels in the '
+            'The character used to separate labels in the '
             '\'-o\'/\'--config-label-order\' argument.'
         ),
     )
@@ -167,7 +159,7 @@ def parse_cli_args(
         '--violin-label-size',
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         help = (
-            'Font size for inference config labels on violin plots.'
+            'Font size for analysis labels on violin plots.'
         ),
     )
     parser.add_argument(
@@ -414,8 +406,8 @@ def main(argv = None):
     else:
         grid = pycoevolity.plotting.plot_nevents_heatmap_grid(
             df,
-            row_col = "simulation_config",
-            column_col = "inference_config",
+            row_col = "simulation",
+            column_col = "analysis",
             ordered_labels = ordered_labels,
             height = args.plot_height,
             annotate_counts = False,
@@ -440,8 +432,8 @@ def main(argv = None):
             df,
             true_val_col = "true_num_events",
             est_col = "map_num_events",
-            row_col = "simulation_config",
-            column_col = "inference_config",
+            row_col = "simulation",
+            column_col = "analysis",
             id_col = "simulation_id",
             est_lower_col = f"hpdi_{ci_str}_lower_num_events",
             est_upper_col = f"hpdi_{ci_str}_upper_num_events",
@@ -518,8 +510,8 @@ def main(argv = None):
             grid = pycoevolity.plotting.plot_violin_grid(
                 data = df,
                 value_col = stat_key,
-                plot_col = "simulation_config",
-                categorical_col = "inference_config",
+                plot_col = "simulation",
+                categorical_col = "analysis",
                 spaghettify_col = "simulation_id",
                 spaghettify = True,
                 value_label = stat_label,
@@ -594,8 +586,8 @@ def main(argv = None):
             grid = pycoevolity.plotting.process_scatter_grid(
                 df,
                 parameters = parameters,
-                row_col = "simulation_config",
-                column_col = "inference_config",
+                row_col = "simulation",
+                column_col = "analysis",
                 parameter_root = parameter_root,
                 use_mean = (not args.use_median),
                 use_hpdi = (not args.use_eti),
@@ -625,8 +617,8 @@ def main(argv = None):
             grid = pycoevolity.plotting.process_error_scatter_grid(
                 df,
                 parameters = parameters,
-                row_col = "simulation_config",
-                column_col = "inference_config",
+                row_col = "simulation",
+                column_col = "analysis",
                 id_col = "simulation_id",
                 parameter_root = parameter_root,
                 use_mean = (not args.use_median),

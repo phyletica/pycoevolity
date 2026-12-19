@@ -8,7 +8,9 @@ running the tool with `--help` (or `-h`).
 ## Simulation studies
 
 These tools run and summarize simulation studies with ecoevolity. The
-[tutorial](../tutorials/simulation-study.qmd) shows how they fit together.
+[tutorial](../tutorials/simulation-study.qmd) shows how they fit together,
+and [The study file](../study-file.qmd) describes the file that defines a
+study.
 
 | Tool | Purpose |
 |------|---------|

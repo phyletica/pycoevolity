@@ -14,7 +14,10 @@ def parse_cli_args(argv = None):
             'Summarize the results of the ecoevolity analyses in a '
             'simulation-data file (after running pyco-eco-analyze-sims) '
             'into a results-summary.tsv.gz table, which is written to the '
-            'directory of the simulation-data file. Plot the results with '
+            'directory of the simulation-data file. The table has one row per '
+            'analysis of each simulated data set; its \'simulation\' and '
+            '\'analysis\' columns hold the labels of the simulation and '
+            'analysis from the study file. Plot the results with '
             'pyco-eco-viz-sims.'
         ),
         formatter_class = pycoevolity.argparse_utils.SmartDefaultsHelpFormatter,
@@ -46,15 +49,6 @@ def parse_cli_args(argv = None):
         help = (
             'The percent (as an integer) credible intervals to use '
             'for parameters.'
-        ),
-    )
-    parser.add_argument(
-        '-l', '--config-label-file',
-        action = 'store',
-        type = pycoevolity.argparse_utils.arg_is_file,
-        help = (
-            'Path to YAML-formatted file that maps config file names to labels '
-            'used for plotting.'
         ),
     )
     parser.add_argument(
@@ -91,13 +85,8 @@ def parse_cli_args(argv = None):
 
 def main(argv = None):
     args = parse_cli_args(argv)
-    config_labels = None
-    if args.config_label_file:
-        config_labels = pycoevolity.parsing.parse_config_label_yaml(
-            args.config_label_file)
     df = pycoevolity.ecoevolity.parse_sim_results(
         results_path = args.json_path,
-        config_labels = config_labels,
         include_time_in_coal_units = args.include_time_in_coal_units,
         number_of_procs = args.number_of_procs,
         interval_percent = args.cred_interval_percent,
