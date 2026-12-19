@@ -12,6 +12,9 @@ Pycoevolity
 
 A package for summarizing the output of Ecoevolity.
 
+For documentation, including tutorials and a reference for every
+command-line tool, see <https://phyletica.org/pycoevolity/>.
+
 Installation
 ============
 

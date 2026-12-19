@@ -1,0 +1,8 @@
+---
+title: "pyco-sumevents"
+description: "Plot the prior and posterior probabilities of the number of divergence events."
+---
+
+## Usage
+
+{{< cli-help pyco-sumevents >}}

@@ -1,0 +1,8 @@
+---
+title: "fastas2phy"
+description: "Convert FASTA files (one per locus) to a PHYLIP alignment."
+---
+
+## Usage
+
+{{< cli-help fastas2phy >}}

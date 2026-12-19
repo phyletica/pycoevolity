@@ -1,0 +1,23 @@
+---
+title: "Running a simulation study"
+jupyter: bash
+---
+
+{{< include _bash-setup.qmd >}}
+
+::: {.callout-note}
+This tutorial is being written.
+:::
+
+<!--
+Outline (a scaled-down version of the ecoevolity-hyper-time simulation
+study, small enough to run in a few minutes):
+1. Study design: the simulation and inference configs.
+2. pyco-eco-prep-sims: simulating data sets; the JSON simulation-data file
+   and the directory layout.
+3. pyco-eco-analyze-sims: running the analyses; parallel processes,
+   timeouts and retries, stopping and resuming, running on a cluster.
+4. pyco-eco-sum-sims: the results-summary table and config labels.
+5. pyco-eco-viz-sims: the plots and how to read them.
+6. Adding more simulations with --append-to.
+-->

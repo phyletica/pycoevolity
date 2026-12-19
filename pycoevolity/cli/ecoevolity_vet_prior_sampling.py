@@ -192,6 +192,11 @@ Skipping plotting of the number of events.
 
 def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
+        description = (
+            'Sample from the prior of an ecoevolity config by running '
+            'ecoevolity while ignoring the data, and plot the prior '
+            'distributions of the model\'s parameters.'
+        ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
@@ -212,8 +217,8 @@ def parse_cli_args(argv = None):
             'The directory in which ecoevolity\'s programs are '
             'installed. By default, ecoevolity\'s programs will be ' 
             'called without a path (i.e., the directory in which '
-            'they are installed need to be in your environment\'s '
-            'PATH variable.'
+            'they are installed needs to be in your environment\'s '
+            'PATH variable).'
         ),
     )
     parser.add_argument(
@@ -224,8 +229,8 @@ def parse_cli_args(argv = None):
         help = (
             'The number of independent runs for sampling from the '
             'prior. This will determine the number of samples to be '
-            'collected. The length of the chain and samping frequency '
-            'are defined in the configuration file. The total number '
+            'collected. The length of the chain and sampling frequency '
+            'are defined in the configuration file. The total number of '
             'samples will equal (ignoring burn-in):  '
             'number of runs x ((chain_length / sample_frequency) - burnin).'
         ),
@@ -260,7 +265,7 @@ def parse_cli_args(argv = None):
         help = (
             'The step value to use for thinning MCMC samples. '
             'For example, if set to 3, every third MCMC sample will be '
-            'retained (other will be ignored).'
+            'retained (others will be ignored).'
         ),
     )
     parser.add_argument(
@@ -314,7 +319,7 @@ def parse_cli_args(argv = None):
         type = str,
         default = 'notebook',
         help = (
-            'Value of \'context\' arguement passed to seaborn.sea_theme. '
+            'Value of \'context\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -325,7 +330,7 @@ def parse_cli_args(argv = None):
         type = str,
         default = 'ticks',
         help = (
-            'Value of \'style\' arguement passed to seaborn.sea_theme. '
+            'Value of \'style\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -336,7 +341,7 @@ def parse_cli_args(argv = None):
         type = str,
         default = 'colorblind',
         help = (
-            'Value of \'palette\' arguement passed to seaborn.sea_theme. '
+            'Value of \'palette\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -347,7 +352,7 @@ def parse_cli_args(argv = None):
         type = str,
         default = 'sans-serif',
         help = (
-            'Value of \'font\' arguement passed to seaborn.sea_theme. '
+            'Value of \'font\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'
@@ -358,7 +363,7 @@ def parse_cli_args(argv = None):
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         default = 1.0,
         help = (
-            'Value of \'font-scale\' arguement passed to seaborn.sea_theme. '
+            'Value of \'font-scale\' argument passed to seaborn.set_theme. '
             'See '
             'https://seaborn.pydata.org/generated/seaborn.set_theme.html '
             'for more info.'

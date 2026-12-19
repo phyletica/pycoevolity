@@ -1,0 +1,6 @@
+---
+title: "Changes"
+shift-heading-level-by: 1
+---
+
+{{< include ../CHANGES.md >}}

@@ -1,0 +1,8 @@
+---
+title: "loci2phy"
+description: "Convert an ipyrad loci file to a PHYLIP alignment."
+---
+
+## Usage
+
+{{< cli-help loci2phy >}}

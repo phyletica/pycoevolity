@@ -13,7 +13,12 @@ import pycoevolity
 
 def main(argv = sys.argv, write_method = "write_nexus"):
     pycoevolity.write_splash(sys.stderr)
-    parser = argparse.ArgumentParser()
+    output_format = {'write_nexus': 'NEXUS', 'write_phylip': 'PHYLIP'}[write_method]
+    parser = argparse.ArgumentParser(
+            description = (
+                f'Convert the alignments of an msBayes-like config file to '
+                f'{output_format} alignments.'
+            ))
 
     parser.add_argument('msbayes_config_path',
             metavar = 'MSBAYES-CONFIG-PATH',

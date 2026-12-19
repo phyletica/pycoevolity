@@ -1,0 +1,47 @@
+---
+title: "Command reference"
+---
+
+Each page shows a tool's `--help` output. You can see the same text by
+running the tool with `--help` (or `-h`).
+
+## Simulation studies
+
+These tools run and summarize simulation studies with ecoevolity. The
+[tutorial](../tutorials/simulation-study.qmd) shows how they fit together.
+
+| Tool | Purpose |
+|------|---------|
+| [`pyco-eco-vet-prior`](pyco-eco-vet-prior.qmd) | Sample from and plot the prior of an ecoevolity configuration. |
+| [`pyco-eco-prep-sims`](pyco-eco-prep-sims.qmd) | Simulate data sets with simcoevolity and set up the analyses of a simulation study. |
+| [`pyco-eco-analyze-sims`](pyco-eco-analyze-sims.qmd) | Run ecoevolity on the simulated data sets. |
+| [`pyco-eco-sum-sims`](pyco-eco-sum-sims.qmd) | Summarize the results into a table. |
+| [`pyco-eco-viz-sims`](pyco-eco-viz-sims.qmd) | Plot the results. |
+
+## Summarizing ecoevolity output
+
+| Tool | Purpose |
+|------|---------|
+| [`pyco-sumchains`](pyco-sumchains.qmd) | Diagnose MCMC convergence from ecoevolity state log files. |
+| [`pyco-sumtimes`](pyco-sumtimes.qmd) | Plot the posterior distributions of divergence times. |
+| [`pyco-sumsizes`](pyco-sumsizes.qmd) | Plot the posterior distributions of effective population sizes. |
+| [`pyco-sumevents`](pyco-sumevents.qmd) | Plot the prior and posterior probabilities of the number of divergence events. |
+| [`pyco-multi-sumevents`](pyco-multi-sumevents.qmd) | Plot the number of divergence events from several sumcoevolity outputs together. |
+
+## Preparing data
+
+| Tool | Purpose |
+|------|---------|
+| [`loci2nex`](loci2nex.qmd), [`loci2phy`](loci2phy.qmd) | Convert an ipyrad loci file to a NEXUS or PHYLIP alignment. |
+| [`fastas2nex`](fastas2nex.qmd), [`fastas2phy`](fastas2phy.qmd) | Convert FASTA files (one per locus) to a NEXUS or PHYLIP alignment. |
+| [`fastas2fastas`](fastas2fastas.qmd) | Rewrite FASTA files so they all contain the union of all sequence labels. |
+| [`msb2nex`](msb2nex.qmd), [`msb2phy`](msb2phy.qmd) | Convert the alignments of an msBayes-like config file to NEXUS or PHYLIP alignments. |
+| [`loci2dppmsbayes`](loci2dppmsbayes.qmd) | Convert ipyrad loci files to dpp-msbayes format. |
+| [`pyco-sumloci`](pyco-sumloci.qmd) | Summarize how samples overlap across loci. |
+
+## Other tools
+
+| Tool | Purpose |
+|------|---------|
+| [`pyco-compare-partitions`](pyco-compare-partitions.qmd) | Compare set partitions (e.g., true versus estimated groupings). |
+| [`pyco-dummy-data`](pyco-dummy-data.qmd) | Generate dummy biallelic data files. |

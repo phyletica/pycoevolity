@@ -1,0 +1,8 @@
+---
+title: "pyco-eco-prep-sims"
+description: "Simulate data sets with simcoevolity and set up the analyses of a simulation study."
+---
+
+## Usage
+
+{{< cli-help pyco-eco-prep-sims >}}

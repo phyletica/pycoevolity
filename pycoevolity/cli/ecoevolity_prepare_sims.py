@@ -11,6 +11,14 @@ from pycoevolity import errors
 
 def parse_cli_args(argv = None):
     parser = argparse.ArgumentParser(
+            description = (
+                'Simulate data sets with simcoevolity under one or more '
+                'ecoevolity configs (-c/--sim-config), and write a JSON '
+                'simulation-data file that records the simulations and the '
+                'ecoevolity analyses to run on each of them under the '
+                'inference configs (ECOEVOLITY-CONFIG-PATH). Run the '
+                'analyses with pyco-eco-analyze-sims.'
+            ),
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
     parser.add_argument(
@@ -44,8 +52,8 @@ def parse_cli_args(argv = None):
             'The directory in which ecoevolity\'s programs are '
             'installed. By default, ecoevolity\'s programs will be ' 
             'called without a path (i.e., the directory in which '
-            'they are installed need to be in your environment\'s '
-            'PATH variable.'
+            'they are installed needs to be in your environment\'s '
+            'PATH variable).'
         ),
     )
     parser.add_argument(
@@ -64,7 +72,7 @@ def parse_cli_args(argv = None):
         default = 2,
         help = (
             'The number of independent ecoevolity MCMC chains '
-            'to run on each siumlated data set.'
+            'to run on each simulated data set.'
         ),
     )
     parser.add_argument(
@@ -74,7 +82,7 @@ def parse_cli_args(argv = None):
         default = 4,
         help = (
             'The number of parallel processes to use to simulate data sets '
-            'with simcoevolity.'
+            'with simcoevolity. '
             'NOTE: changing the number of processes will change the results '
             'for a given random seed. '
             'Thus to reproduce identical results you need to specify the '
@@ -88,8 +96,9 @@ def parse_cli_args(argv = None):
         type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
         default = 101,
         help = (
-            'The number of samples to remove from the beginning of '
-            'each log file as burn in.'
+            'The number of MCMC samples to remove from the beginning of '
+            'each ecoevolity log file as burn in when the results are '
+            'summarized with pyco-eco-sum-sims.'
         ),
     )
     parser.add_argument(
@@ -98,7 +107,9 @@ def parse_cli_args(argv = None):
         type = pycoevolity.argparse_utils.arg_is_nonnegative_int,
         default = 100000,
         help = (
-            'The number of prior samples to use when running sumcoevolity.'
+            'Not currently used. The number of prior samples to use when '
+            'running sumcoevolity, which is no longer run; the value is '
+            'recorded in the simulation-data file.'
         ),
     )
     parser.add_argument(
@@ -125,15 +136,16 @@ def parse_cli_args(argv = None):
         action = 'store',
         type = pycoevolity.argparse_utils.arg_is_file,
         help = (
-            'Path to results file to which to append more simulations. '
+            'Path to a simulation-data (JSON) file created by this tool, '
+            'to which to append more simulations. '
             'When this option is used, the only other options that are used '
             'are: '
             '--seed, '
             '-e | --ecoevolity-dir, '
             '-s | --number-of-sims, '
             'and '
-            '-p | --number-of-procs, '
-            'All other arguments will be ignored.'
+            '-p | --number-of-procs; '
+            'all other arguments will be ignored.'
         ),
     )
 

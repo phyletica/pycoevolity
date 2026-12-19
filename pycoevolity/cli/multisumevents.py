@@ -16,7 +16,11 @@ import pycoevolity
 
 def main(argv = sys.argv):
     pycoevolity.write_splash(sys.stderr)
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+            description = (
+                'Plot the prior and posterior probabilities of the number of '
+                'divergence events from several sumcoevolity outputs together.'
+            ))
 
     parser.add_argument('--paths',
             metavar = 'SUMCOEVOLITY-NEVENTS-FILE-PATH',

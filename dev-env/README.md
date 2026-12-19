@@ -10,7 +10,9 @@ Environments
 
 `environment.yml`
 :   The development environment (`pyco`), with all dependencies plus
-    development tools. Install pycoevolity into it in editable mode, so
+    development tools, including Quarto, Jupyter, and a bash kernel for
+    building the documentation website (see `docs/README.md`). Install
+    pycoevolity into it in editable mode, so
     changes to the source are used without reinstalling:
 
         micromamba create -f dev-env/environment.yml

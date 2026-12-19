@@ -1,0 +1,87 @@
+project:
+  type: website
+  output-dir: _site
+  pre-render: scripts/check_reference_pages.py
+  render:
+    - "*.qmd"
+    - "!README.md"
+
+website:
+  title: "Pycoevolity"
+  site-url: https://phyletica.org/pycoevolity/
+  repo-url: https://github.com/phyletica/pycoevolity
+  repo-subdir: docs
+  repo-actions: [source, issue]
+  search: true
+  navbar:
+    left:
+      - href: index.qmd
+        text: Home
+      - href: installation.qmd
+        text: Installation
+      - text: Tutorials
+        menu:
+          - tutorials/vetting-the-prior.qmd
+          - tutorials/simulation-study.qmd
+      - href: reference/index.qmd
+        text: Command reference
+      - href: changes.qmd
+        text: Changes
+    tools:
+      - icon: github
+        href: https://github.com/phyletica/pycoevolity
+  sidebar:
+    - title: "Command reference"
+      style: docked
+      contents:
+        - reference/index.qmd
+        - section: "Simulation studies"
+          contents:
+            - reference/pyco-eco-vet-prior.qmd
+            - reference/pyco-eco-prep-sims.qmd
+            - reference/pyco-eco-analyze-sims.qmd
+            - reference/pyco-eco-sum-sims.qmd
+            - reference/pyco-eco-viz-sims.qmd
+        - section: "Summarizing ecoevolity output"
+          contents:
+            - reference/pyco-sumchains.qmd
+            - reference/pyco-sumtimes.qmd
+            - reference/pyco-sumsizes.qmd
+            - reference/pyco-sumevents.qmd
+            - reference/pyco-multi-sumevents.qmd
+        - section: "Preparing data"
+          contents:
+            - reference/loci2nex.qmd
+            - reference/loci2phy.qmd
+            - reference/fastas2nex.qmd
+            - reference/fastas2phy.qmd
+            - reference/fastas2fastas.qmd
+            - reference/msb2nex.qmd
+            - reference/msb2phy.qmd
+            - reference/loci2dppmsbayes.qmd
+            - reference/pyco-sumloci.qmd
+        - section: "Other tools"
+          contents:
+            - reference/pyco-compare-partitions.qmd
+            - reference/pyco-dummy-data.qmd
+  page-footer:
+    center: "Pycoevolity is free software released under the GNU General Public License v3."
+
+execute:
+  # Tutorial code is run only when its page changes (or `quarto render
+  # FILE` is run for it); results are stored in _freeze/, which is committed,
+  # so publishing the site doesn't rerun ecoevolity analyses.
+  freeze: auto
+
+shortcodes:
+  - filters/cli-help.lua
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    anchor-sections: true
+    smooth-scroll: true
+    link-external-icon: true
+    link-external-newwindow: true
+    code-copy: true

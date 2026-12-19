@@ -1,0 +1,8 @@
+---
+title: "fastas2nex"
+description: "Convert FASTA files (one per locus) to a NEXUS alignment."
+---
+
+## Usage
+
+{{< cli-help fastas2nex >}}

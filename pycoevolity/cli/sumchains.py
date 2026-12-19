@@ -12,7 +12,10 @@ import pycoevolity
 
 def main(argv = sys.argv):
     pycoevolity.write_splash(sys.stderr)
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+            description = (
+                'Diagnose MCMC convergence from ecoevolity state log files.'
+            ))
 
     parser.add_argument('log_paths',
             metavar = 'ECOEVOLITY-STATE-LOG-PATH',

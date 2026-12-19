@@ -1,0 +1,20 @@
+---
+title: "Vetting the prior"
+jupyter: bash
+---
+
+{{< include _bash-setup.qmd >}}
+
+::: {.callout-note}
+This tutorial is being written.
+:::
+
+<!--
+Outline:
+1. Why look at the prior before simulating or analyzing data.
+2. The example ecoevolity config (a scaled-down version of the configs from
+   the ecoevolity-hyper-time project).
+3. Running pyco-eco-vet-prior.
+4. Reading the plots it makes (times, population sizes, number of events,
+   concentration).
+-->

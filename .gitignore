@@ -10,3 +10,8 @@ setuptools*.zip
 .pytest_cache
 __pycache__
 /dev-env/bin/
+
+# Quarto docs
+/docs/_site/
+/docs/.quarto/
+/docs/**/*.quarto_ipynb

@@ -15,6 +15,7 @@ import pycoevolity
 def main(argv = sys.argv):
     pycoevolity.write_splash(sys.stderr)
     parser = argparse.ArgumentParser(
+            description = 'Summarize how samples overlap across loci.',
         formatter_class = argparse.ArgumentDefaultsHelpFormatter)
 
     parser.add_argument('input_paths',
@@ -22,8 +23,8 @@ def main(argv = sys.argv):
             nargs = '+',
             type = pycoevolity.argparse_utils.arg_is_file,
             help = ('Path to ipyrad locus file or paths to fasta files. '
-                    'If one path is provided, it is assumed to by an ipyrad '
-                    'loci file; if more then one path is provided, they are '
+                    'If one path is provided, it is assumed to be an ipyrad '
+                    'loci file; if more than one path is provided, they are '
                     'assumed to be fasta files.'))
     parser.add_argument('-j', '--json-path',
             metavar = 'IPYRAD_JSON_PATH',

@@ -13,6 +13,7 @@ import pycoevolity
 
 def main(argv = sys.argv):
     parser = argparse.ArgumentParser(
+            description = 'Generate dummy biallelic data files.',
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
     parser.add_argument('-s', '--nspecies',

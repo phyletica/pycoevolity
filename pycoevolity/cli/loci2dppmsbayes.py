@@ -30,7 +30,10 @@ numTauClasses = 0
 
 def main(argv = sys.argv):
     pycoevolity.write_splash(sys.stderr)
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+            description = (
+                'Convert ipyrad loci files to dpp-msbayes format.'
+            ))
 
     parser.add_argument('loci_paths',
             metavar = 'IPYRAD-LOCI-FILE-PATH',
@@ -48,7 +51,7 @@ def main(argv = sys.argv):
                     'is to convert and output all the loci. If this option is '
                     'used, loci are randomly sampled without replacement, so '
                     'the number can not be larger than the number of loci. You '
-                    'can use in conjuction with the \'--with-replacement\' '
+                    'can use in conjunction with the \'--with-replacement\' '
                     'option if you want to randomly sample loci with '
                     'replacement.'))
     parser.add_argument('--with-replacement',
