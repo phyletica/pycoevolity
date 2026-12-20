@@ -7,6 +7,7 @@ import random
 import argparse
 
 import pycoevolity
+import pycoevolity.cli
 from pycoevolity import errors
 
 
@@ -165,6 +166,7 @@ def remove_new_files(directory, files_before):
         if os.path.isfile(path) or os.path.islink(path):
             os.remove(path)
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     args = parse_cli_args(argv)
 
@@ -183,7 +185,7 @@ def main(argv = None):
     )
 
     sys.stdout.write(
-        f"Using ecoevolity programs found in '{eco_exe_dir}'\n"
+        pycoevolity.ecoevolity.ecoevolity_dir_message(args.ecoevolity_dir)
     )
 
     rng = random.Random()
@@ -196,8 +198,13 @@ def main(argv = None):
     json_path = None
     json_dir = None
     sim_files_dir = None
+    # The paths reported to the user, as given (relative paths stay
+    # relative)
+    given_json_path = None
+    given_sim_files_dir = None
     if args.append_to:
         json_path = args.append_to
+        given_json_path = json_path
         json_dir = os.path.abspath(os.path.dirname(json_path))
         results = pycoevolity.fileio.load_json(json_path)
         pycoevolity.ecoevolity.check_simulation_data_format(
@@ -213,20 +220,31 @@ def main(argv = None):
                 results["simulation_files_dir"],
             )
         )
+        given_sim_files_dir = os.path.normpath(
+            os.path.join(
+                os.path.dirname(json_path),
+                results["simulation_files_dir"],
+            )
+        )
         if not os.path.isdir(sim_files_dir):
             raise errors.SimulationStudyError(
                 f"Unexpected results directory determined from json results "
-                f"file: {sim_files_dir}\n"
+                f"file: {given_sim_files_dir}\n"
                 "Please don't move a 'simulation-data.json' file before appending "
                 "simulations to it."
             )
     else:
         output_dir = os.path.abspath(args.output_dir or os.curdir)
         json_path = os.path.join(output_dir, "simulation-data.json")
+        given_output_dir = args.output_dir or os.curdir
+        given_json_path = os.path.normpath(
+            os.path.join(given_output_dir, "simulation-data.json"))
+        given_sim_files_dir = os.path.normpath(
+            os.path.join(given_output_dir, "simulation-files"))
         if os.path.exists(json_path):
             raise errors.SimulationStudyError(
 f"""
-Simulation data file already exists: \'{json_path}\'
+Simulation data file already exists: \'{given_json_path}\'
 If you want to append more simulations, please use the \'--append-to\' argument.
 To learn more about the \'--append-to\' argument you can use the \'-h\' or
 \'--help\' flags to see the help menu.
@@ -269,8 +287,8 @@ To learn more about the \'--append-to\' argument you can use the \'-h\' or
         raise
     pycoevolity.fileio.write_json(results, json_path, indent = 4)
     sys.stdout.write(
-        f"Simulation data written to '{json_path}'\n"
-        f"Simulation files output in '{sim_files_dir}'\n"
+        f"Simulation data written to '{given_json_path}'\n"
+        f"Simulation files output in '{given_sim_files_dir}'\n"
     )
 
 if __name__ == "__main__":

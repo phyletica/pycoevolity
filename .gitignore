@@ -15,3 +15,6 @@ __pycache__
 /docs/_site/
 /docs/.quarto/
 /docs/**/*.quarto_ipynb
+/docs/tutorials/gekko/data/loci/
+/docs/tutorials/gekko/prior/
+/docs/tutorials/gekko/study/

@@ -8,11 +8,23 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 import pycoevolity
+import pycoevolity.cli
 
 
-def parse_config_label_order_arg(arg, sep):
+def parse_order_arg(arg, sep):
     labels = [x.strip() for x in arg.split(sep)]
     return tuple(labels)
+
+def get_unknown_labels(labels, simulation_labels, analysis_labels):
+    """
+    Return the labels in `labels` that are neither a simulation label nor an
+    analysis label, in the order given.
+
+    >>> get_unknown_labels(("Exp", "plots/", "Sim", "Ex"), ["Sim"], ["Exp"])
+    ['plots/', 'Ex']
+    """
+    known = set(simulation_labels) | set(analysis_labels)
+    return [l for l in labels if l not in known]
 
 def parse_cli_args(
     argv = None,
@@ -38,9 +50,10 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-o', '--config-label-order',
+        '--order',
         action = 'store',
         type = str,
+        dest = 'order',
         metavar = "\'LABEL-1;LABEL-2;...\'",
         help = (
             'An optional list of the labels of the simulations and analyses '
@@ -50,14 +63,19 @@ def parse_cli_args(
             'should be separated by semi-colons (\';\'). '
             'If your labels contain semi-colons, you can specify a '
             'different separator using the '
-            '\'-s\'/\'--label-sep\' argument. '
+            '\'--label-sep\' argument. '
             'If you are not sure, you can check the values in the '
             '\'simulation\' and \'analysis\' columns of the '
             'results-summary.tsv.gz file; your labels should match the labels '
             'in these columns. '
+            'Simulations and analyses whose labels are not listed are left '
+            'out of the grids, unless no simulation (or no analysis) is '
+            'listed, in which case all of them are plotted in their default '
+            'order. Every label must be the label of a simulation or '
+            'analysis. '
             'If your labels, or separations between them, include spaces, you '
             'will need to quote the argument; e.g., '
-            '-o \'Independent model; Shared model; Uniform model; DPP model\'.'
+            '--order \'Independent model; Shared model; Uniform model; DPP model\'.'
         ),
     )
     parser.add_argument(
@@ -80,13 +98,13 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-s', '--label-sep',
+        '--label-sep',
         action = 'store',
         type = str,
         default = ';',
         help = (
             'The character used to separate labels in the '
-            '\'-o\'/\'--config-label-order\' argument.'
+            '\'--order\' argument.'
         ),
     )
     parser.add_argument(
@@ -136,7 +154,7 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-p', '--plot-height',
+        '--plot-height',
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         default = 4.5,
         help = (
@@ -146,7 +164,7 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-v', '--violin-plot-height',
+        '--violin-plot-height',
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         default = 5.0,
         help = (
@@ -218,11 +236,21 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '--output-dir',
+        '-o', '--output-dir',
         type = pycoevolity.argparse_utils.arg_is_dir_or_new_dir,
         help = (
             'The directory to which to write output files. By default, the '
             'directory of the results summary input file will be used.'
+        ),
+    )
+    parser.add_argument(
+        '--heatmap-counts',
+        action = 'store_true',
+        help = (
+            'Show the number of simulated data sets in each cell of the '
+            'number-of-events heat maps. By default the cells are only '
+            'shaded, because with many comparisons the numbers crowd the '
+            'plots.'
         ),
     )
     parser.add_argument(
@@ -330,6 +358,7 @@ def parse_parameter_yaml(path):
             ret[key][sub_key] = d[key].get(sub_key, None)
     return ret
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     col_title_template_default = "{col_name}"
     row_title_template_default = "{row_name}"
@@ -371,11 +400,48 @@ def main(argv = None):
     cred_level = cred_interval_percent / 100.0
 
     ordered_labels = None
-    if args.config_label_order:
-        ordered_labels = parse_config_label_order_arg(
-            args.config_label_order,
+    if args.order:
+        ordered_labels = parse_order_arg(
+            args.order,
             args.label_sep,
         )
+        simulation_labels = list(df["simulation"].unique())
+        analysis_labels = list(df["analysis"].unique())
+        unknown_labels = get_unknown_labels(
+            ordered_labels,
+            simulation_labels,
+            analysis_labels,
+        )
+        if unknown_labels:
+            sys.stderr.write(
+                "ERROR: These labels given to --order are "
+                "not the label of a simulation or analysis in the results "
+                "summary: {0}\n"
+                "The simulation labels are: {1}\n"
+                "The analysis labels are: {2}\n".format(
+                    ", ".join(repr(l) for l in unknown_labels),
+                    ", ".join(repr(l) for l in simulation_labels),
+                    ", ".join(repr(l) for l in analysis_labels),
+                )
+            )
+            sys.exit(1)
+    if args.comparison:
+        analysis_labels = list(df["analysis"].unique())
+        unknown_labels = []
+        for label in (l for pair in args.comparison for l in pair):
+            if (label not in analysis_labels) and (
+                    label not in unknown_labels):
+                unknown_labels.append(label)
+        if unknown_labels:
+            sys.stderr.write(
+                "ERROR: These labels given to -c/--comparison are not the "
+                "label of an analysis in the results summary: {0}\n"
+                "The analysis labels are: {1}\n".format(
+                    ", ".join(repr(l) for l in unknown_labels),
+                    ", ".join(repr(l) for l in analysis_labels),
+                )
+            )
+            sys.exit(1)
     plot_dir = os.path.dirname(args.results_summary_path)
     if args.output_dir:
         plot_dir = pycoevolity.argparse_utils.process_output_dir_arg(args.output_dir)
@@ -410,7 +476,7 @@ def main(argv = None):
             column_col = "analysis",
             ordered_labels = ordered_labels,
             height = args.plot_height,
-            annotate_counts = False,
+            annotate_counts = args.heatmap_counts,
             include_cbar = True,
             outline_identity = True,
             annotate_stats = True,
@@ -499,7 +565,7 @@ def main(argv = None):
 
     plot_label_template = row_title_template.replace("row_name", "col_name")
     if row_title_template == row_title_template_default:
-        plot_label_template = "True model: {col_name}"
+        plot_label_template = "Simulation: {col_name}"
     for stat_key, plotting_args in violin_plot_stats.items():
         plot_path = plotting_args['plot_path']
         stat_label = plotting_args['label']

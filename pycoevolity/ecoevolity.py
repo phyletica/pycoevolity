@@ -28,6 +28,22 @@ def get_ecoevolity_dir(dir_to_check = None):
         dir_to_check = dir_to_check,
     )
 
+def ecoevolity_dir_message(ecoevolity_dir = None):
+    """
+    Return the message the command-line tools write to say which ecoevolity
+    programs they use: the directory as given (e.g., with
+    `-e/--ecoevolity-dir`), or, if none was given, the programs found on the
+    PATH.
+
+    >>> print(ecoevolity_dir_message("../bin"), end = "")
+    Using ecoevolity programs in '../bin'
+    >>> print(ecoevolity_dir_message(None), end = "")
+    Using the ecoevolity programs found on your PATH
+    """
+    if ecoevolity_dir:
+        return f"Using ecoevolity programs in '{ecoevolity_dir}'\n"
+    return "Using the ecoevolity programs found on your PATH\n"
+
 def _ignore_signal(signum, frame):
     pass
 

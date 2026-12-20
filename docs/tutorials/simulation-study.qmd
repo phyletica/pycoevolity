@@ -5,20 +5,405 @@ jupyter: bash
 
 {{< include _bash-setup.qmd >}}
 
-::: {.callout-note}
-This tutorial is being written.
+```{bash}
+#| include: false
+# Start from a clean slate, so the page can be rendered again
+rm -rf gekko/study
+```
+
+A simulation study analyzes data sets simulated under known parameter
+values, so that you can see how well an analysis recovers them. This
+tutorial uses one to answer a practical question about analyzing RADseq data
+with ecoevolity, and introduces pycoevolity's four tools for simulation
+studies along the way:
+
+1.  [`pyco-eco-prep-sims`](../reference/pyco-eco-prep-sims.qmd) simulates
+    data sets with simcoevolity, as described by a study file;
+2.  [`pyco-eco-analyze-sims`](../reference/pyco-eco-analyze-sims.qmd)
+    analyzes them with ecoevolity;
+3.  [`pyco-eco-sum-sims`](../reference/pyco-eco-sum-sims.qmd) summarizes the
+    results in a table;
+4.  [`pyco-eco-viz-sims`](../reference/pyco-eco-viz-sims.qmd) plots them.
+
+The study is small, so that it runs in a few minutes; see
+[Caveats](#caveats) for what a real study would do differently.
+
+## Before you start
+
+You need pycoevolity and ecoevolity installed, with their programs on your
+`PATH` (see [Installation](../installation.qmd)). The commands below are run
+in a bash shell. This tutorial uses the data and ecoevolity configuration
+file of the [vetting-the-prior tutorial](vetting-the-prior.qmd); read it
+first for a description of them, and to check the configuration file's
+prior.
+
+To follow along, get the
+[`gekko` directory](https://github.com/phyletica/pycoevolity/tree/master/docs/tutorials/gekko)
+by cloning pycoevolity's repository (if you have not already, for the
+vetting-the-prior tutorial), and work in it:
+
+```bash
+git clone --depth 1 https://github.com/phyletica/pycoevolity.git
+cd pycoevolity/docs/tutorials
+```
+
+```{bash}
+cd gekko
+ls *.yml data/*.nex
+```
+
+## The question
+
+The data are RADseq loci from three pairs of gecko populations: 100 loci per
+pair, each about 90 base pairs long. Ecoevolity assumes that sites are
+unlinked, so that each site has its own gene tree. Sites in the same short
+locus are linked, though: they share much of their history. There are two
+common ways to analyze such data:
+
+-   **All sites:** analyze every site of every locus, violating the
+    assumption that sites are unlinked;
+-   **One SNP per locus:** analyze one variable site (SNP) from each locus,
+    so that sites are unlinked, but discarding most of the data. With only
+    variable sites left, the analysis must account for the constant sites
+    that were removed, which ecoevolity does when a comparison has
+    `constant_sites_removed: true`.
+
+A third way is in between:
+
+-   **Variable sites only:** analyze every variable site, but none of the
+    constant ones (again with `constant_sites_removed: true`). This keeps
+    all of the SNPs, but still violates the assumption that sites are
+    unlinked.
+
+Comparing it with the other two separates the cost of losing the constant
+sites from the cost of losing SNPs.
+
+Which is best for data like ours? A simulation study can tell us. We
+simulate data sets that match the real alignments (the same number and
+lengths of loci, and the same missing data), in which the sites of each locus
+share a gene tree, then analyze each data set all three ways, and compare how
+well each recovers the true divergence times, population sizes, and number
+of divergence events.
+
+## The study file
+
+A study file is a YAML file that describes a simulation study: how to
+simulate data sets and how to analyze them. Ours is `study.yml`:
+
+```{bash}
+cat study.yml
+```
+
+It has one **simulation**, `loci`: data sets are simulated under the model
+and priors of `gekko.yml`, using its alignments as templates. The
+simcoevolity options `charsets: true` and `nexus: true` make simcoevolity
+simulate each locus (each charset of the alignments) along a single gene
+tree, and write the data sets as NEXUS alignments with the same charsets.
+
+It has three **analyses**, all with `gekko.yml` (so the same model and
+priors), that differ only in the data they analyze (their `data` setting):
+
+-   `all-sites` analyzes each simulated data set as it was simulated (its
+    `data` setting is the default, `as_simulated`);
+-   `one-snp` (`data: one_snp_per_locus`) analyzes a copy of each simulated
+    data set with one randomly chosen variable site from each locus, with
+    `constant_sites_removed: true`;
+-   `variable-sites` (`data: variable_sites_only`) analyzes each simulated
+    data set with `constant_sites_removed: true`, so ecoevolity removes the
+    constant sites (and accounts for having removed them).
+
+Every analysis is run on every simulated data set, with 2 MCMC chains
+(`number_of_chains`). Each chain saves 201 samples (see the
+[vetting-the-prior tutorial](vetting-the-prior.qmd)), and the first 51 of
+them are discarded as burn-in (`burnin`); the default burn-in, 101 samples,
+would discard half of these short chains. Each simulation and analysis has a
+`name`, used in file names, and an optional `label`, used in the results
+table and plots. See the [study-file reference](../study-file.qmd) for every
+setting and rule of study files.
+
+## Simulating data sets
+
+`pyco-eco-prep-sims` simulates the data sets. We simulate 15 (`-s`), using
+4 processes (`-p`), and write everything to the `study` directory (`-o`):
+
+```{bash}
+pyco-eco-prep-sims study.yml -s 15 -p 4 -o study --seed 1
+```
+
+It checks the study file before it simulates anything (an invalid study
+file is an error, and a study with settings that might surprise you gets a
+warning). It wrote two things to the `study` directory:
+
+```{bash}
+ls study
+```
+
+`simulation-data.json` records the study's settings, its simulated data
+sets, and the analyses to run on them; the other tools read it, and add to
+it. The `simulation-files` directory has the simulated data and the files
+needed to analyze them. Each process ran simcoevolity once, with its own
+seed, to simulate its share of the data sets, numbered from 0; a data set's
+files are named after the seed of its simcoevolity run and its number (e.g.,
+`seed-1063938750-simcoevolity-sim-0-...`). For one data set, there are:
+
+```{bash}
+ls study/simulation-files | grep -- "-sim-0-" | head -n 10
+```
+
+-   the simulated alignments (`*.nex`), one per pair (analyzed as they are by
+    the `all-sites` and `variable-sites` analyses);
+-   the copies of them with one SNP per locus (`*-one-snp-per-locus.nex`),
+    for the `one-snp` analysis;
+-   an ecoevolity configuration file for each analysis (`*-config-*.yml`),
+    which points ecoevolity to the right alignments, with the right
+    settings;
+-   the true values of the parameters (`*-true-values.txt.gz`).
+
+::: {.callout-tip}
+Use `--seed` to make a study reproducible (each seed can be used only once
+in a study; see [Adding simulations](#adding-simulations)). The results depend on the
+number of processes too, so to reproduce a study, use the same seed *and*
+the same `-p`.
 :::
 
-<!--
-Outline (a scaled-down version of the ecoevolity-hyper-time simulation
-study, small enough to run in a few minutes):
-1. Study design: the study file, with its simulations and analyses.
-2. pyco-eco-prep-sims: simulating data sets; the JSON simulation-data file
-   and the directory layout.
-3. pyco-eco-analyze-sims: running the analyses; parallel processes,
-   timeouts and retries, stopping and resuming, running on a cluster.
-4. pyco-eco-sum-sims: the results-summary table and the labels of the
-   simulations and analyses.
-5. pyco-eco-viz-sims: the plots and how to read them.
-6. Adding more simulations with --append-to.
--->
+## Analyzing the data sets
+
+`pyco-eco-analyze-sims` runs the analyses recorded in
+`simulation-data.json`: here, 15 data sets × 3 analyses × 2 chains = 90
+ecoevolity chains, 4 at a time (`-p`). This is the slow step; it takes a
+few minutes.
+
+```{bash}
+pyco-eco-analyze-sims -p 4 study/simulation-data.json
+```
+
+A few things to know about it:
+
+-   **Stopping and resuming.** It records each chain in
+    `simulation-data.json` as the chain finishes. If you stop it (or it is
+    stopped), run the same command again: it runs only the chains that are
+    left.
+-   **Timeouts and retries.** A chain that runs longer than
+    `-t/--chain-timeout` seconds is stopped, and a chain that fails is tried
+    again, up to `-a/--chain-attempts` times in all.
+-   **Clusters.** It runs all of a study's chains in parallel processes on
+    one computer. On a cluster, run it as one job on one node, with `-p` set
+    to the number of cores you requested.
+
+## Summarizing the results
+
+`pyco-eco-sum-sims` summarizes the chains of every analysis of every data
+set in a table, `results-summary.tsv.gz`, next to `simulation-data.json`:
+
+```{bash}
+pyco-eco-sum-sims study/simulation-data.json
+```
+
+The table has a row for each analysis of each data set (here, 15 × 3 = 45
+rows), and many columns:
+
+```{bash}
+zcat study/results-summary.tsv.gz | head -n 1 | tr '\t' '\n' | head -n 33
+```
+
+The `simulation_id` column identifies the data set: the seed of its
+simcoevolity run and its number. The `simulation` and `analysis` columns hold
+the labels from the study file. Then come the run times of the chains, the
+number of variable sites of each pair in the data analyzed, and summaries of the posterior of the event model (`*_model*`) and the
+number of events (`*_num_events*`); for example, `true_num_events` is the
+true number of events, `map_num_events` is the number with the highest
+posterior probability, and `true_num_events_p` is the posterior probability
+of the true number. The rest of the columns summarize each parameter, with
+the true value, the posterior mean, median, and credible intervals, and the
+effective sample size of its chains' samples, pooled (`ess_*`), the sum
+of the effective sample sizes of the chains (`ess_sum_*`), and the potential
+scale reduction factor of the chains (`psrf_*`). Here are a few columns for
+the first two data sets (pandas, which reads the table here, is installed
+with pycoevolity):
+
+```{bash}
+python3 -c '
+import pandas as pd
+d = pd.read_csv("study/results-summary.tsv.gz", sep = "\t")
+cols = ["simulation_id", "analysis", "n_var_sites_BabuyanClaro",
+        "true_num_events", "map_num_events",
+        "true_root_height_BabuyanClaro", "mean_root_height_BabuyanClaro"]
+print(d[cols].head(6).to_string(index = False))
+'
+```
+
+## Plotting the results
+
+`pyco-eco-viz-sims` plots the table. Its grids of plots have a row for each
+simulation and a column for each analysis, titled with their labels; here
+there is one row and three columns. We write the plots to `study/plots`
+(`-o`), and ask for three extras: the number of data sets in each cell of
+the number-of-events heat maps (`--heatmap-counts`; with only three pairs,
+the cells have room for them), statistical comparisons of all sites with
+each of the other analyses (`-c`), and violin plots a little taller than
+the default (`--violin-plot-height`), so that their labels fit:
+
+```{bash}
+pyco-eco-viz-sims -o study/plots --ess-min 100 --heatmap-counts \
+    --violin-plot-height 6 \
+    -c "All sites" "One SNP per locus" \
+    -c "All sites" "Variable sites only" \
+    study/results-summary.tsv.gz
+ls study/plots
+```
+
+::: {.callout-note}
+## Why `--ess-min 100`?
+
+`pyco-eco-viz-sims` highlights estimates whose chains mixed poorly: an
+effective sample size (ESS) below `--ess-min` (200 by default) or a
+potential scale reduction factor above `--psrf-max` (1.2). To keep this
+tutorial quick, its chains are much shorter than those of a typical study:
+each analysis keeps only 2 × 150 = 300 samples after burn-in, so an ESS of
+200 is out of reach for many parameters. We lower the threshold to 100 so
+that the highlights point to the worst cases; in a real study, run chains
+long enough to keep the default.
+:::
+
+```{bash}
+#| include: false
+# Copy the plots shown below to the committed figures directory
+mkdir -p ../figures/simulation-study
+rm -f ../figures/simulation-study/*.svg
+cp study/plots/root_height-scatter-grid.svg \
+    study/plots/pop_size_root-scatter-grid.svg \
+    study/plots/nevents-heatmap-grid.svg \
+    study/plots/true-nevents-prob-violin-grid.svg \
+    ../figures/simulation-study/
+```
+
+### Divergence times
+
+![True versus estimated divergence times of the three pairs in each simulated data set, for each analysis.](figures/simulation-study/root_height-scatter-grid.svg)
+
+Each point is the divergence time of one pair in one simulated data set:
+its true value (x-axis) against its posterior mean (y-axis), with a line for
+its 95% credible interval. Points on the diagonal are estimated perfectly.
+Points are orange when the chains of that parameter mixed poorly. Each plot
+is annotated with the proportion of estimates below the true value (and the
+p-value of a Wilcoxon signed-rank test of the differences between the
+estimates and the true values), the proportion of credible intervals that
+contain the true value (which should be near 0.95), and the root-mean-square
+error (RMSE).
+
+With all sites, the estimates fall close to the diagonal, with narrow
+credible intervals. With one SNP per locus, the estimates are scattered,
+with wide credible intervals, and the RMSE is several times larger. With
+variable sites only, the estimates are almost as poor, even though these
+data sets keep every SNP. For these data, then, most of what the analyses
+lose comes from removing the constant sites, not from removing SNPs. The
+constant sites tell ecoevolity how much variation there is per site, which
+it needs to put the divergences on their time scale; without them, it has
+to infer that from the patterns of the variable sites alone. These loci are
+short and have little variation (the `n_var_sites` columns show about 140
+variable sites per pair, of about 9,000 sites), so most of their sites are
+constant.
+
+### Population sizes
+
+![True versus estimated ancestral population sizes (the effective size times the mutation rate) of the three pairs, for each analysis.](figures/simulation-study/pop_size_root-scatter-grid.svg)
+
+The population sizes tell the same story about accuracy, with one
+qualification. With all sites, the estimates are much more accurate, but
+their 95% credible intervals contain the true value somewhat less often
+than 95% of the time. That is what ignoring the linkage between sites would
+do: linked sites carry less independent information than the analysis
+assumes, so it is overconfident. With so few data sets, the difference is
+small and rough, but it is a cost of violating the model that the
+divergence times do not show.
+
+### The number of events
+
+![The true number of divergence events versus the number with the highest posterior probability.](figures/simulation-study/nevents-heatmap-grid.svg)
+
+Each cell gives the number of data sets with a true number of events
+(x-axis) whose most probable number of events (y-axis) was that number; the
+outlined cells on the diagonal are correct. The annotations give the proportion of data sets
+whose most probable number is below the truth, the proportion whose 95%
+credible set contains the truth, and the median posterior probability of the
+true number of events. (With only three pairs, the 95% credible set of the
+number of events almost always contains the truth, because it usually
+includes two or all three of the possible numbers; that proportion tells us
+little here.)
+
+![The posterior probability of the true number of events in each data set, for each analysis; gray lines join the analyses of the same data set.](figures/simulation-study/true-nevents-prob-violin-grid.svg)
+
+With all sites, the most probable number of events was the true number in
+most data sets, and the true number usually had a high posterior
+probability. With one SNP per locus or variable sites only, the most
+probable number was wrong more often, and the posterior probability of the
+true number was lower in most data sets (most gray lines slope down from all
+sites). Above the violins are the p-values of the comparisons we asked for
+with `-c`: Wilcoxon signed-rank tests of the differences between two
+analyses of the same data sets, with `>` marking that the analysis on the
+left tends to be higher.
+
+### Other plots
+
+`pyco-eco-viz-sims` also plots the concentration parameter, the errors of
+the estimates, and the posterior of the event model; see `ls study/plots`
+above, and the [reference](../reference/pyco-eco-viz-sims.qmd) for its
+options.
+
+## Adding simulations {#adding-simulations}
+
+Fifteen data sets is very few. To add more to a study, run
+`pyco-eco-prep-sims` with `--append-to` and the study's
+`simulation-data.json`; it reuses the settings recorded there, so the study
+file is not needed. We add 5 more data sets. Each seed can be used only
+once in a study (reusing one would simulate the same data sets again), so
+we use a new one:
+
+```{bash}
+pyco-eco-prep-sims --append-to study/simulation-data.json -s 5 -p 4 --seed 2
+```
+
+Then run the same commands as before. `pyco-eco-analyze-sims` runs only
+the new chains, `pyco-eco-sum-sims` summarizes all 20 data sets, and
+`pyco-eco-viz-sims` needs `--force` to overwrite the existing plots:
+
+```{bash}
+pyco-eco-analyze-sims -p 4 study/simulation-data.json | tail -n 3
+pyco-eco-sum-sims study/simulation-data.json | tail -n 1
+pyco-eco-viz-sims -o study/plots --ess-min 100 --heatmap-counts \
+    --violin-plot-height 6 --force \
+    -c "All sites" "One SNP per locus" \
+    -c "All sites" "Variable sites only" \
+    study/results-summary.tsv.gz
+```
+
+```{bash}
+#| include: false
+cp study/plots/root_height-scatter-grid.svg \
+    ../figures/simulation-study/root_height-scatter-grid-20.svg
+```
+
+![True versus estimated divergence times, with 20 simulated data sets.](figures/simulation-study/root_height-scatter-grid-20.svg)
+
+The five new data sets did not change the picture.
+
+## Caveats {#caveats}
+
+This study is small, so that it runs in a few minutes. A study whose
+results you plan to rely on would differ in several ways:
+
+-   **More data sets.** With 20 data sets, the proportions in the plots
+    are rough; use hundreds.
+-   **Longer chains.** Our chains are much shorter than a typical study's
+    (see [Why `--ess-min 100`?](#plotting-the-results)). Use chains long
+    enough that few, if any, parameters are flagged with the default
+    `--ess-min`.
+-   **The prior matters.** The data sets are simulated with parameter
+    values drawn from the prior of `gekko.yml`, so the results tell you how
+    the analyses perform for data sets like those: here, short loci with
+    little variation. With longer loci, or more variation, linkage might
+    matter more, and the constant sites less.
+-   **The model of the analysis matches the model of the simulations**
+    (apart from linkage). Real data violate the model in other ways too;
+    a study can simulate under one configuration file and analyze under
+    others, to see how sensitive the analysis is to the model and prior.

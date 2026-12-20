@@ -69,16 +69,30 @@ Changes
         `results-summary.tsv.gz` table with one row per analysis of each
         simulated data set, whose `simulation` and `analysis` columns hold
         the labels of the simulations and analyses from the study file, with
-        options for the credible-interval percentage, the model distance
-        (partition distance, VI, or ARI), and event times in coalescent
-        units. The table includes the numbers of models and numbers of
-        events tied for the highest posterior probability
+        options for the credible-interval percentage (`--cred-interval`), the
+        model distance (partition distance, VI, or ARI), and event times in
+        coalescent units. The table includes the numbers of models and
+        numbers of events tied for the highest posterior probability
         (`number_of_map_models`, `number_of_map_num_events`).
     -   `pyco-eco-viz-sims`: plots grids of true versus estimated values,
         number-of-events results, and violin plots from the summary table
         (with a row per simulation and a column per analysis, ordered and
         compared by their labels), with options for highlighting poor MCMC
-        mixing (PSRF and ESS) and styling plots.
+        mixing (PSRF and ESS), showing the counts in the cells of the
+        number-of-events heat maps (`--heatmap-counts`), and styling plots.
+        Plots are written to `-o`/`--output-dir` (by default, the directory
+        of the summary table). A label given to `--order` that is not a
+        simulation or analysis label is an error that lists the labels; if
+        only analyses (or only simulations) are listed, the others keep their
+        default order. So is a label given to `-c`/`--comparison` that is not
+        an analysis label.
+    -   These tools report errors the user can fix (e.g., an invalid study
+        file, a reused seed, or an existing simulation-data file) as an
+        `ERROR:` message, and exit with status 1, instead of showing a
+        traceback.
+    -   These tools report the paths they write as they were given (relative
+        paths stay relative), and the ecoevolity programs they use as the
+        directory given with `-e/--ecoevolity-dir` or as found on the PATH.
     -   `pyco-eco-vet-prior`: samples from the prior with ecoevolity and plots
         the samples against the expected prior distributions (CDF, Q-Q, and
         number-of-events plots) to check prior sampling. Priors it cannot

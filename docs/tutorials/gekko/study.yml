@@ -1,0 +1,21 @@
+simulations:
+  - name: loci
+    label: Empirical loci
+    config: gekko.yml
+    simcoevolity_options:
+      charsets: true
+      nexus: true
+analyses:
+  - name: all-sites
+    label: All sites
+    config: gekko.yml
+  - name: one-snp
+    label: One SNP per locus
+    config: gekko.yml
+    data: one_snp_per_locus
+  - name: variable-sites
+    label: Variable sites only
+    config: gekko.yml
+    data: variable_sites_only
+number_of_chains: 2
+burnin: 51

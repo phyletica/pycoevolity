@@ -6,6 +6,7 @@ import argparse
 import pandas as pd
 
 import pycoevolity
+import pycoevolity.cli
 
 
 def parse_cli_args(argv = None):
@@ -42,13 +43,13 @@ def parse_cli_args(argv = None):
         ),
     )
     parser.add_argument(
-        '-c', '--cred-interval-percent',
+        '--cred-interval',
         action = 'store',
         type = pycoevolity.argparse_utils.arg_is_percent_int,
         default = 95,
         help = (
-            'The percent (as an integer) credible intervals to use '
-            'for parameters.'
+            'The percent (an integer, e.g., 95) of the credible intervals '
+            'of the parameters.'
         ),
     )
     parser.add_argument(
@@ -83,13 +84,14 @@ def parse_cli_args(argv = None):
     args = parser.parse_args(argv)
     return args
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     args = parse_cli_args(argv)
     df = pycoevolity.ecoevolity.parse_sim_results(
         results_path = args.json_path,
         include_time_in_coal_units = args.include_time_in_coal_units,
         number_of_procs = args.number_of_procs,
-        interval_percent = args.cred_interval_percent,
+        interval_percent = args.cred_interval,
         model_distance_stat = args.model_distance,
     )
     summary_path = os.path.join(

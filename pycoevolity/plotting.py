@@ -3,6 +3,7 @@
 import os
 import sys
 import math
+import warnings
 import numpy as np
 import scipy.stats as st
 import matplotlib.pyplot as plt
@@ -361,13 +362,12 @@ def plot_scatter_grid(
     sharey = True,
     sharex = True,
 ):
-    col_order = None
-    row_order = None
-    if ordered_labels:
-        row_labels = data_frame[row_col].unique()
-        col_labels = data_frame[column_col].unique()
-        row_order = [l for l in ordered_labels if l in row_labels]
-        col_order = [l for l in ordered_labels if l in col_labels]
+    row_order, col_order = get_grid_orders(
+        data_frame,
+        row_col,
+        column_col,
+        ordered_labels,
+    )
     grid = sns.FacetGrid(
         data_frame,
         row = row_col,
@@ -504,6 +504,35 @@ def plot_scatter(
                 **shared_args,
             )
 
+def get_grid_orders(data_frame, row_col, column_col, ordered_labels = None):
+    """
+    Return the orders of the rows and columns of a grid of plots, as
+    `(row_order, col_order)`.
+
+    The rows are the labels of `ordered_labels` that are in the `row_col`
+    column of `data_frame`, in the order of `ordered_labels`; the columns are
+    those in the `column_col` column. Rows (or columns) whose labels are not
+    in `ordered_labels` are left out of the grid. If `ordered_labels` has no
+    label of a row (or column), the order of the rows (or columns) is None
+    (the default order, with every row or column).
+
+    >>> df = pd.DataFrame({"sim": ["s1", "s1", "s2", "s2"],
+    ...         "analysis": ["a1", "a2", "a1", "a2"]})
+    >>> get_grid_orders(df, "sim", "analysis", ["a2", "s2", "a1"])
+    (['s2'], ['a2', 'a1'])
+    >>> get_grid_orders(df, "sim", "analysis", ["a2", "a1"])
+    (None, ['a2', 'a1'])
+    >>> get_grid_orders(df, "sim", "analysis")
+    (None, None)
+    """
+    if not ordered_labels:
+        return None, None
+    row_labels = set(data_frame[row_col].unique())
+    col_labels = set(data_frame[column_col].unique())
+    row_order = [l for l in ordered_labels if l in row_labels]
+    col_order = [l for l in ordered_labels if l in col_labels]
+    return (row_order or None), (col_order or None)
+
 def plot_nevents_heatmap_grid(
     data_frame,
     row_col,
@@ -521,13 +550,12 @@ def plot_nevents_heatmap_grid(
     data = get_true_v_map_nevents_data_frame(data_frame, row_col, column_col)
     vmin = min(data["count"])
     vmax = max(data["count"])
-    col_order = None
-    row_order = None
-    if ordered_labels:
-        row_labels = data_frame[row_col].unique()
-        col_labels = data_frame[column_col].unique()
-        row_order = [l for l in ordered_labels if l in row_labels]
-        col_order = [l for l in ordered_labels if l in col_labels]
+    row_order, col_order = get_grid_orders(
+        data_frame,
+        row_col,
+        column_col,
+        ordered_labels,
+    )
     grid = sns.FacetGrid(
         data,
         row = row_col,
@@ -544,41 +572,50 @@ def plot_nevents_heatmap_grid(
     if include_cbar:
         cbar = True
         cbar_ax = grid.fig.add_axes([0.92, 0.2, 0.02, 0.6])
-    grid.map_dataframe(
-        plot_heatmap,
-        index = 'map_num_events',
-        columns = 'true_num_events',
-        values = 'count',
-        annot = annotate_counts,
-        # cmap = sns.cubehelix_palette(as_cmap = True),
-        cmap = sns.color_palette("Blues", as_cmap=True),
-        cbar = cbar,
-        cbar_ax = cbar_ax,
-        vmin = vmin,
-        vmax = vmax,
-        outline_identity = outline_identity,
-    )
-    if annotate_stats:
+    # The color bar's axes, added above, are not compatible with
+    # tight_layout, which warns each time it is called (by seaborn and
+    # below). The rect given to tight_layout leaves room for the color bar,
+    # so the warnings are not needed.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore",
+                message = "This figure includes Axes that are not "
+                        "compatible with tight_layout",
+                category = UserWarning)
         grid.map_dataframe(
-            annotate_heatmap,
-            full_data = data_frame,
-            row_col = row_col,
-            column_col = column_col,
-            true_val_col = "true_num_events",
-            est_val_col = "map_num_events",
-            true_val_cred_col = 'true_num_events_cred_level',
-            true_val_prob_col = 'true_num_events_p',
-            cred_level = cred_level,
+            plot_heatmap,
+            index = 'map_num_events',
+            columns = 'true_num_events',
+            values = 'count',
+            annot = annotate_counts,
+            # cmap = sns.cubehelix_palette(as_cmap = True),
+            cmap = sns.color_palette("Blues", as_cmap=True),
+            cbar = cbar,
+            cbar_ax = cbar_ax,
+            vmin = vmin,
+            vmax = vmax,
+            outline_identity = outline_identity,
         )
-    grid.set_axis_labels(
-        "True number of events",
-        "MAP number of events")
-    grid.set_titles(
-        col_template = col_title_template,
-        row_template = row_title_template,
-    )
-    if include_cbar:
-        grid.fig.tight_layout(rect = [0, 0, 0.92, 1])
+        if annotate_stats:
+            grid.map_dataframe(
+                annotate_heatmap,
+                full_data = data_frame,
+                row_col = row_col,
+                column_col = column_col,
+                true_val_col = "true_num_events",
+                est_val_col = "map_num_events",
+                true_val_cred_col = 'true_num_events_cred_level',
+                true_val_prob_col = 'true_num_events_p',
+                cred_level = cred_level,
+            )
+        grid.set_axis_labels(
+            "True number of events",
+            "MAP number of events")
+        grid.set_titles(
+            col_template = col_title_template,
+            row_template = row_title_template,
+        )
+        if include_cbar:
+            grid.fig.tight_layout(rect = [0, 0, 0.92, 1])
     # grid.figure.subplots_adjust(wspace = 0.05, hspace = 0.05)
     return grid
 
@@ -649,6 +686,12 @@ def plot_heatmap(
     **kwargs):
     outline_identity = kwargs.pop('outline_identity', True)
     d = data.pivot(index = index, columns = columns, values = values)
+    if kwargs.get('annot') is True:
+        # Write the count of each cell, leaving empty cells blank (zeros
+        # would only crowd the plot, and the corner cells hold the
+        # annotations of annotate_heatmap)
+        kwargs['annot'] = d.map(lambda v: "" if v == 0 else f"{v:g}")
+        kwargs['fmt'] = ""
     ax = sns.heatmap(d, **kwargs)
     ax.invert_yaxis()
     if outline_identity:
@@ -715,7 +758,7 @@ def ax_compare_samples_to_cdf(
     )
     ax.set(
         xlabel = "X",
-        ylabel = "Cumulative density",
+        ylabel = "Cumulative probability",
     )
     if include_ks_test:
         prob_arg = prob_dist
@@ -766,6 +809,7 @@ def ax_compare_nevents_samples_to_cdf(
         ylabel = "Cumulative probability",
         xlim = (1, number_of_comparisons),
     )
+    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer = True))
     if include_ks_test:
         res = st.kstest(
             samples,
@@ -1011,13 +1055,12 @@ def plot_error_scatter_grid(
     col_title_template = "{col_name}",
     row_title_template = "{row_name}",
 ):
-    col_order = None
-    row_order = None
-    if ordered_labels:
-        row_labels = data_frame[row_col].unique()
-        col_labels = data_frame[column_col].unique()
-        row_order = [l for l in ordered_labels if l in row_labels]
-        col_order = [l for l in ordered_labels if l in col_labels]
+    row_order, col_order = get_grid_orders(
+        data_frame,
+        row_col,
+        column_col,
+        ordered_labels,
+    )
     cols_to_keep = [
         row_col,
         column_col,
@@ -1216,12 +1259,11 @@ def plot_violin_grid(
     spaghetti_kwargs = {},
 ):
     plot_order = None
-    cat_order = None
     if ordered_labels:
         plot_labels = data[plot_col].unique()
         cat_labels = data[categorical_col].unique()
-        plot_order = [l for l in ordered_labels if l in plot_labels]
-        cat_order = [l for l in ordered_labels if l in cat_labels]
+        # None (the default order) if no label is listed
+        plot_order = [l for l in ordered_labels if l in plot_labels] or None
     grid = sns.FacetGrid(
         data,
         row = None,
@@ -1284,12 +1326,15 @@ def plot_violin(
     vio_kwargs = {
         'inner' : 'point',
         # 'inner' : None,
+        # Stop the densities at the smallest and largest values
+        'cut' : 0,
     }
     vio_kwargs.update(violin_kwargs)
     cat_labels = tuple(df[categorical_col].unique())
     cat_order = sorted(cat_labels)
     if ordered_labels:
-        cat_order = [l for l in ordered_labels if l in cat_labels]
+        # The default order if no label is listed
+        cat_order = [l for l in ordered_labels if l in cat_labels] or cat_order
     vio_kwargs['order'] = cat_order
     ax = sns.violinplot(
         data = df,
@@ -1335,6 +1380,7 @@ def plot_violin(
             bracket_bottom = limits[1] + dodge
             bracket_top = bracket_bottom + bracket_depth
             existing_end_points = []
+            highest_label_y = None
             for cat1, cat2 in comparisons:
                 if cat1 not in cat_labels:
                     sys.stderr.write(
@@ -1396,6 +1442,9 @@ def plot_violin(
                     **bracket_kwargs,
                 )
                 bracket_label_y = bracket_top + level_bump + bracket_depth
+                if (highest_label_y is None) or (
+                        bracket_label_y > highest_label_y):
+                    highest_label_y = bracket_label_y
                 bracket_label_x = sum((x1, x2)) / 2.0
                 bracket_label = f"{greater_symbol}\n$p = {wtest.pvalue:.2g}$"
                 ax.text(
@@ -1403,6 +1452,12 @@ def plot_violin(
                     bracket_label,
                     **bracket_label_args,
                 )
+            if highest_label_y is not None:
+                # Make room above the highest bracket for its (two-line)
+                # label, which the axes' limits do not include on their own
+                label_top = highest_label_y + (3.5 * dodge)
+                if label_top > ax.get_ylim()[1]:
+                    ax.set_ylim(top = label_top)
     if spaghettify and spaghettify_col:
         spag_kwargs = {
             'color' : '0.7',
