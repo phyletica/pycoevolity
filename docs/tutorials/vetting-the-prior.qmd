@@ -5,16 +5,207 @@ jupyter: bash
 
 {{< include _bash-setup.qmd >}}
 
+```{bash}
+#| include: false
+# Start from a clean slate, so the page can be rendered again
+rm -rf gekko/prior
+```
+
+Before you analyze data with ecoevolity, or simulate data sets from an
+ecoevolity configuration file for a [simulation study](simulation-study.qmd),
+it is worth checking that ecoevolity samples the prior you think you have
+specified. An ecoevolity configuration file is a YAML file, and it is easy to
+make a mistake in one (for example, giving a gamma distribution's scale where
+you meant its mean). `pyco-eco-vet-prior` runs ecoevolity several times
+while ignoring the data, so that it samples from the prior alone, and plots
+the samples against the prior distributions given in the configuration file.
+If they do not match, either the configuration file does not say what you
+meant, or ecoevolity's MCMC chains are not sampling the prior well (for
+example, because they are too short).
+
+This tutorial uses the same data and configuration file as the
+[simulation-study tutorial](simulation-study.qmd).
+
+## Before you start
+
+You need pycoevolity and ecoevolity installed, with their programs on your
+`PATH` (see [Installation](../installation.qmd)). The commands below are run
+in a bash shell.
+
+## The data
+
+The data are restriction-site associated DNA sequence (RADseq) loci from
+three pairs of populations of Philippine geckos (genus *Gekko*), from the
+[gekgo project](https://github.com/phyletica/gekgo). Each pair of
+populations lives on two neighboring islands:
+
+| Pair | Populations (islands) |
+|------|-----------------------|
+| *G. crombota* and *G. rossi* | Babuyan Claro and Calayan |
+| *G. mindorensis* | Maestre de Campo and Masbate |
+| *G.* sp. a and *G.* sp. b | Dalupiri and Camiguin Norte |
+
+To keep the tutorials quick, the alignments have 100 randomly chosen loci
+and two individuals from each population. They were made by
+[`get-gekko-data.sh`](https://github.com/phyletica/pycoevolity/blob/master/docs/tutorials/gekko/data/get-gekko-data.sh),
+which downloads the gekgo project's loci, removes the other individuals, and
+writes 100 random loci of each pair as a NEXUS alignment with
+[`loci2nex`](../reference/loci2nex.qmd), with a charset for each locus.
+
+To follow along, get the
+[`gekko` directory](https://github.com/phyletica/pycoevolity/tree/master/docs/tutorials/gekko)
+by cloning pycoevolity's repository, and go to the directory that holds it:
+
+```bash
+git clone --depth 1 https://github.com/phyletica/pycoevolity.git
+cd pycoevolity/docs/tutorials
+```
+
+The `gekko` directory has the configuration files and the alignments (in its
+`data` directory, along with `get-gekko-data.sh`, which makes the same
+alignments). Work in it:
+
+```{bash}
+cd gekko
+ls *.yml data/*.nex
+```
+
+## The configuration file
+
+`gekko.yml` is the ecoevolity configuration file for analyzing the three
+pairs:
+
+```{bash}
+cat gekko.yml
+```
+
+Its priors are:
+
+-   **The number of events and which pairs share them**
+    (`event_model_prior`): a Dirichlet process, which lets any number of
+    the three pairs diverge at the same time (in a shared divergence
+    event). Its concentration parameter, which controls how many events
+    there tend to be, is estimated, with a gamma prior (shape 2, scale 0.5).
+-   **The times of the events** (`event_time_prior`): exponential with a mean
+    of 0.005. Ecoevolity measures time in expected substitutions per site
+    (here, because the mutation rate is fixed to 1), so a mean of 0.005
+    means that a site is expected to change 0.005 times in that time.
+-   **The population sizes** (`population_size`): gamma with a shape of 5
+    and a mean of 0.0004 (in units of the effective population size times
+    the mutation rate). Because `equal_population_sizes` is `true`, the
+    ancestral and descendant populations of each pair share one size.
+
+The other settings describe the data. The genotypes are diploid
+(`genotypes_are_diploid`), and each sequence's population is the last word
+of its label: `population_name_delimiter` is a space and
+`population_name_is_prefix` is `false`, and NEXUS reads an `_` in a label as
+a space, so the population of `RMB_5954_Gekko_crombota_BabuyanClaro` is
+`BabuyanClaro`. Each chain runs for 5,000 generations, saving the starting
+state and then a sample every 25 generations (201 samples).
+
 ::: {.callout-note}
-This tutorial is being written.
+## How we chose these priors
+
+We chose the scales of the time and population-size priors after a
+preliminary analysis of these same alignments, so that the data sets we
+simulate in the [simulation-study tutorial](simulation-study.qmd) resemble
+the real ones. A prior chosen from the data being analyzed uses the data
+twice, and can make the posterior look more certain than it should. In your
+own work, base your priors on what is known independently of your data,
+such as mutation rates, earlier studies, or the ages of islands.
 :::
 
-<!--
-Outline:
-1. Why look at the prior before simulating or analyzing data.
-2. The example ecoevolity config (a scaled-down version of the configs from
-   the ecoevolity-hyper-time project).
-3. Running pyco-eco-vet-prior.
-4. Reading the plots it makes (times, population sizes, number of events,
-   concentration).
--->
+## Sampling from the prior
+
+Run `pyco-eco-vet-prior` on the configuration file:
+
+```{bash}
+pyco-eco-vet-prior --output-dir prior --seed 1 gekko.yml
+```
+
+It ran ecoevolity 10 times (`-r/--number-of-runs`), 4 at a time
+(`-p/--number-of-procs`), ignoring the data. Each run is as long as the
+chains in the configuration file, so it collected 10 × 201 = 2,010 samples
+from the prior. Sampling the prior is quick, because the likelihood of the
+data is not computed. (Ecoevolity still reads the data; if it complains
+about the data, see the `--relax-*` options in the
+[reference](../reference/pyco-eco-vet-prior.qmd).)
+
+It wrote the plots to the `prior` directory:
+
+```{bash}
+ls prior
+```
+
+```{bash}
+#| include: false
+# Copy the plots shown below to the committed figures directory
+mkdir -p ../figures/vetting-the-prior
+cp prior/gekko-prior-cdf-comparison-root_height_BabuyanClaro.svg \
+    prior/gekko-prior-qq-plot-pop_size_BabuyanClaro.svg \
+    prior/gekko-prior-cmf-comparison-nevents.svg \
+    ../figures/vetting-the-prior/
+```
+
+## Reading the plots
+
+For each parameter, there are two plots:
+
+-   a **CDF comparison** (`prior-cdf-comparison-*`), which plots the
+    cumulative distribution of the samples (Empirical) and of the prior given
+    in the configuration file (Model);
+-   a **Q-Q plot** (`prior-qq-plot-*`), which plots quantiles of the samples
+    against the same quantiles of the prior; they should fall along the
+    diagonal line.
+
+The parameters are the concentration parameter, the divergence time of the
+first and last pairs (`root_height_*`), and the population size of each pair
+(`pop_size_*`, named after the pair's first population). Every pair's
+divergence time has the same prior (`event_time_prior`), so the first and
+last pairs are enough to check it; the population sizes can have a different
+prior for each pair, so each pair is plotted. For example, here
+are the divergence time of the first pair and the population size of the
+first pair:
+
+![Cumulative distribution of the divergence time of the first pair: the samples (Empirical) and the exponential prior (Model).](figures/vetting-the-prior/gekko-prior-cdf-comparison-root_height_BabuyanClaro.svg)
+
+![Q-Q plot of the population size of the first pair.](figures/vetting-the-prior/gekko-prior-qq-plot-pop_size_BabuyanClaro.svg)
+
+The samples match the prior. The CDF plot also gives the
+Kolmogorov-Smirnov statistic (KS D), the largest vertical distance between
+the two curves, and its p-value. Treat the p-value as a rough guide: the
+samples of an MCMC chain are autocorrelated, not independent, which the test
+assumes, so the p-value tends to be too small. Judge the match by eye, and
+worry about large differences, not small p-values.
+
+The number of events has a single plot (`prior-cmf-comparison-nevents`),
+which compares the cumulative probabilities of the number of events in the
+samples and under the Dirichlet process prior:
+
+![Cumulative probability of the number of divergence events: the samples (Empirical) and the Dirichlet process prior (Model).](figures/vetting-the-prior/gekko-prior-cmf-comparison-nevents.svg)
+
+The two match. The plot also shows what the prior says about the number of
+events: about 40% of the prior probability is on one event (all three pairs
+diverging at the same time), about 40% on two, and the rest on three.
+
+## What a problem looks like
+
+If a plot does not match, check the configuration file first: is each
+prior the distribution you meant, with the parameters you meant? If it is,
+the chains may be too short to sample the prior well; increase
+`chain_length` (or the number of runs) and run `pyco-eco-vet-prior` again,
+with `--force` to overwrite the plots.
+
+## Is the prior sensible?
+
+`pyco-eco-vet-prior` checks that ecoevolity samples the prior you
+specified, not whether that prior is sensible. Its plots help with that
+question too, though. For example, the CDF plot of the divergence time shows
+that 95% of the prior probability is on times below about 0.015
+substitutions per site. If you know the mutation rate of your loci, you can
+convert that to generations or years and ask whether it covers the times at
+which you think the pairs could have diverged.
+
+Next, the [simulation-study tutorial](simulation-study.qmd) uses this
+configuration file to simulate data sets like these alignments, and asks how
+best to analyze them.

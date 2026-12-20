@@ -1,0 +1,56 @@
+event_model_prior:
+    dirichlet_process:
+        parameters:
+            concentration:
+                value: 1.0
+                estimate: true
+                prior:
+                    gamma_distribution:
+                        shape: 2.0
+                        scale: 0.5
+event_time_prior:
+    exponential_distribution:
+        mean:
+            value: 0.005
+            estimate: false
+mcmc_settings:
+    chain_length: 5000
+    sample_frequency: 25
+operator_settings:
+    auto_optimize: true
+    auto_optimize_delay: 200
+    operators:
+        ModelOperator:
+            number_of_auxiliary_categories: 2
+        ConcentrationScaler:
+            weight: 3
+
+global_comparison_settings:
+    ploidy: 2
+    genotypes_are_diploid: true
+    markers_are_dominant: false
+    population_name_delimiter: " "
+    population_name_is_prefix: false
+    constant_sites_removed: false
+    equal_population_sizes: true
+    parameters:
+        population_size:
+            value: 0.0004
+            estimate: true
+            prior:
+                gamma_distribution:
+                    shape: 5.0
+                    mean: 0.0004
+        freq_1:
+            value: 0.5
+            estimate: false
+        mutation_rate:
+            value: 1.0
+            estimate: false
+comparisons:
+- comparison:
+    path: "data/G-crombota-rossi-BabuyanClaro-Calayan.nex"
+- comparison:
+    path: "data/G-mindorensis-mindorensis-MaestreDeCampo-Masbate.nex"
+- comparison:
+    path: "data/G-sp_a-sp_b-Dalupiri-CamiguinNorte.nex"

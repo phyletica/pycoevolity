@@ -4,7 +4,8 @@ starts an interactive shell, which picks up the shell-integration hooks of
 VTE-based terminals (e.g., GNOME Terminal); these print escape sequences into
 cell output and make cells fail. This hidden cell turns them off. It may
 itself fail (its own output can include the escape sequences), hence
-`error: true`.
+`error: true`. It also removes an `ls` alias (e.g., `ls --color=auto` from a
+.bashrc), whose colors would show in the cell output.
 -->
 
 ```{bash}
@@ -12,4 +13,5 @@ itself fail (its own output can include the escape sequences), hence
 #| error: true
 PS0=''
 unset PROMPT_COMMAND
+unalias ls 2> /dev/null
 ```
