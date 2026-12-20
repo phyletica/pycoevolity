@@ -78,7 +78,10 @@ Changes
         number-of-events results, and violin plots from the summary table
         (with a row per simulation and a column per analysis, ordered and
         compared by their labels), with options for highlighting poor MCMC
-        mixing (PSRF and ESS) and styling plots.
+        mixing (PSRF and ESS) and styling plots. A label given to
+        `-o`/`--config-label-order` that is not a simulation or analysis
+        label is an error that lists the labels; if only analyses (or only
+        simulations) are listed, the others keep their default order.
     -   `pyco-eco-vet-prior`: samples from the prior with ecoevolity and plots
         the samples against the expected prior distributions (CDF, Q-Q, and
         number-of-events plots) to check prior sampling. Priors it cannot

@@ -53,6 +53,7 @@ import contextlib
 import unittest
 from unittest import mock
 import logging
+import warnings
 
 import yaml
 import pandas as pd
@@ -574,6 +575,78 @@ class SimStudyTestCase(StudyTestCase):
         self.assertEqual(
             sorted(os.listdir(plot_dir)),
             sorted(f"{e}.png" for e in self.EXPECTED_PLOTS))
+
+    def test_viz_unknown_order_label_is_an_error(self):
+        # A label that is not a simulation or analysis label (here, a
+        # directory given to -o by mistake) is an error that names it and
+        # lists the labels; no plots are written
+        plot_dir = os.path.join(self.base, "plots-unknown")
+        with self.assertRaises(SystemExit) as cm:
+            run_cli(viz_cli.main, [
+                "--output-dir", plot_dir,
+                "--plot-ext", "png",
+                "-o", "Exp; plots/; Hyper sim",
+                self.summary_path,
+            ])
+        self.assertEqual(cm.exception.code, 1)
+        self.assertFalse(os.path.exists(plot_dir) and os.listdir(plot_dir))
+
+    def test_viz_unknown_order_label_message(self):
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                viz_cli.main([
+                    "--output-dir", os.path.join(self.base, "plots-msg"),
+                    "-o", "Exp; plots/; Hyper sim",
+                    self.summary_path,
+                ])
+        msg = err.getvalue()
+        self.assertIn("ERROR:", msg)
+        self.assertIn("'plots/'", msg)
+        self.assertNotIn("'Exp', 'plots/'", msg)
+        self.assertIn("The simulation labels are: 'Hyper sim'", msg)
+        self.assertIn("'Exp'", msg.split("The analysis labels are:")[1])
+        self.assertIn("'Hyper-exp'", msg.split("The analysis labels are:")[1])
+        self.assertIn("--output-dir", msg)
+
+    def test_viz_order_of_analyses_only(self):
+        # Listing only analysis labels orders the columns and keeps the
+        # simulations (rows) in their default order
+        plot_dir = os.path.join(self.base, "plots-analyses-only")
+        real_heatmap_grid = pycoevolity.plotting.plot_nevents_heatmap_grid
+        grids = []
+        def heatmap_grid(*args, **kwargs):
+            grid = real_heatmap_grid(*args, **kwargs)
+            grids.append(grid)
+            return grid
+        with mock.patch("pycoevolity.plotting.plot_nevents_heatmap_grid",
+                side_effect = heatmap_grid):
+            run_cli(viz_cli.main, [
+                "--output-dir", plot_dir,
+                "--plot-ext", "png",
+                "-o", "Hyper-exp; Exp",
+                self.summary_path,
+            ])
+        self.assertEqual(len(grids), 1)
+        self.assertEqual(list(grids[0].row_names), ["Hyper sim"])
+        self.assertEqual(list(grids[0].col_names), ["Hyper-exp", "Exp"])
+        self.assertEqual(
+            sorted(os.listdir(plot_dir)),
+            sorted(f"{e}.png" for e in self.EXPECTED_PLOTS))
+
+    def test_viz_has_no_tight_layout_warnings(self):
+        plot_dir = os.path.join(self.base, "plots-warnings")
+        with warnings.catch_warnings(record = True) as caught:
+            warnings.simplefilter("always")
+            run_cli(viz_cli.main, [
+                "--output-dir", plot_dir,
+                "--plot-ext", "png",
+                self.summary_path,
+            ])
+        messages = [str(w.message) for w in caught]
+        self.assertFalse([m for m in messages if "tight_layout" in m],
+                messages)
 
     def test_viz_help_has_no_config_label_file(self):
         out = io.StringIO()

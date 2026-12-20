@@ -14,6 +14,17 @@ def parse_config_label_order_arg(arg, sep):
     labels = [x.strip() for x in arg.split(sep)]
     return tuple(labels)
 
+def get_unknown_labels(labels, simulation_labels, analysis_labels):
+    """
+    Return the labels in `labels` that are neither a simulation label nor an
+    analysis label, in the order given.
+
+    >>> get_unknown_labels(("Exp", "plots/", "Sim", "Ex"), ["Sim"], ["Exp"])
+    ['plots/', 'Ex']
+    """
+    known = set(simulation_labels) | set(analysis_labels)
+    return [l for l in labels if l not in known]
+
 def parse_cli_args(
     argv = None,
     col_title_template_default = "{col_name}",
@@ -55,6 +66,11 @@ def parse_cli_args(
             '\'simulation\' and \'analysis\' columns of the '
             'results-summary.tsv.gz file; your labels should match the labels '
             'in these columns. '
+            'Simulations and analyses whose labels are not listed are left '
+            'out of the grids, unless no simulation (or no analysis) is '
+            'listed, in which case all of them are plotted in their default '
+            'order. Every label must be the label of a simulation or '
+            'analysis. '
             'If your labels, or separations between them, include spaces, you '
             'will need to quote the argument; e.g., '
             '-o \'Independent model; Shared model; Uniform model; DPP model\'.'
@@ -376,6 +392,31 @@ def main(argv = None):
             args.config_label_order,
             args.label_sep,
         )
+        simulation_labels = list(df["simulation"].unique())
+        analysis_labels = list(df["analysis"].unique())
+        unknown_labels = get_unknown_labels(
+            ordered_labels,
+            simulation_labels,
+            analysis_labels,
+        )
+        if unknown_labels:
+            sys.stderr.write(
+                "ERROR: These labels given to -o/--config-label-order are "
+                "not the label of a simulation or analysis in the results "
+                "summary: {0}\n"
+                "The simulation labels are: {1}\n"
+                "The analysis labels are: {2}\n".format(
+                    ", ".join(repr(l) for l in unknown_labels),
+                    ", ".join(repr(l) for l in simulation_labels),
+                    ", ".join(repr(l) for l in analysis_labels),
+                )
+            )
+            if any((os.sep in l) or os.path.isdir(l) for l in unknown_labels):
+                sys.stderr.write(
+                    "To choose the directory of the plots, use "
+                    "--output-dir.\n"
+                )
+            sys.exit(1)
     plot_dir = os.path.dirname(args.results_summary_path)
     if args.output_dir:
         plot_dir = pycoevolity.argparse_utils.process_output_dir_arg(args.output_dir)
