@@ -22,8 +22,10 @@ def parse_cli_args(argv = None):
                 'The study is defined by a YAML study file, which lists the '
                 'simulations (each with a name, an ecoevolity config to '
                 'simulate data under, and simcoevolity options) and the '
-                'analyses (each with a name and an ecoevolity config to '
-                'analyze every simulated data set with), and sets the number '
+                'analyses (each with a name, an ecoevolity config to '
+                'analyze every simulated data set with, and the data to '
+                'analyze: the simulated data as they are, one variable site '
+                'per locus, or only the variable sites), and sets the number '
                 'of chains per analysis and the burn-in. Every analysis is '
                 'run on the data sets of every simulation. '
                 'The configs\' data files can be in any format ecoevolity '
@@ -171,6 +173,8 @@ def main(argv = None):
         # Raises StudyFileError if the study file is not valid (before
         # anything is written)
         study = pycoevolity.sim_study.parse_study_file(args.study_path)
+        for warning in pycoevolity.sim_study.study_warnings(study):
+            sys.stderr.write(f"WARNING: {warning}\n")
 
     eco_exe_dir = os.path.abspath(
         pycoevolity.ecoevolity.get_ecoevolity_dir(

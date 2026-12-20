@@ -16,6 +16,7 @@ import pandas as pd
 
 import pycoevolity
 import pycoevolity.ecoevolity_config as eco_config
+import pycoevolity.sim_nexus as sim_nexus
 from pycoevolity import errors
 
 _LOG = logging.getLogger(__name__)
@@ -609,13 +610,18 @@ def create_sim_configs(sim_config_path, analyses, comparison_maps):
     data simulated under the config at `sim_config_path` (written by
     simcoevolity).
 
-    `analyses` is a sequence of `(analysis name, inference config path)`
-    pairs. `comparison_maps` is parallel to `analyses`; each is a dict
-    mapping the index of each comparison of the inference config to the
-    index of the matching comparison of the simulation config (as returned
-    by `get_comparison_map`). The data path and data-format settings of each
-    comparison are copied from the simulation config; all other settings
-    come from the inference config.
+    `analyses` is a sequence of `(analysis name, inference config path, data
+    treatment)` triples. `comparison_maps` is parallel to `analyses`; each
+    is a dict mapping the index of each comparison of the inference config
+    to the index of the matching comparison of the simulation config (as
+    returned by `get_comparison_map`). The data path and data-format
+    settings of each comparison are copied from the simulation config; all
+    other settings come from the inference config. Then, for the data
+    treatment `variable_sites_only`, every comparison gets
+    `constant_sites_removed: true`, and for `one_snp_per_locus`, every
+    comparison also gets the path of the one-SNP-per-locus copy of its data
+    (see `pycoevolity.sim_nexus.one_snp_per_locus_path`); `as_simulated`
+    changes nothing.
 
     The copy for an analysis is written to `<sim_config_path without
     .yml>-<analysis name>.yml`. Returns a list of `(replicate config path,
@@ -631,23 +637,27 @@ def create_sim_configs(sim_config_path, analyses, comparison_maps):
     s_conf = eco_config.get_yaml_config(sim_config_path)
     s_conf_path_prefix = os.path.splitext(sim_config_path)[0]
     sim_infer_config_paths = []
-    for (analysis_name, infer_conf_path), inf_to_sim_indices in zip(
-            analyses, comparison_maps):
+    for (analysis_name, infer_conf_path, data_treatment), \
+            inf_to_sim_indices in zip(analyses, comparison_maps):
+        if not data_treatment in pycoevolity.sim_study.DATA_TREATMENTS:
+            raise errors.PycoevolityError(
+                f"Unknown data treatment {data_treatment!r} of analysis "
+                f"'{analysis_name}'"
+            )
         i_conf = eco_config.get_yaml_config(infer_conf_path)
         i_out_path = f"{s_conf_path_prefix}-{analysis_name}.yml"
         for i_idx, s_idx in inf_to_sim_indices.items():
             i_comp = i_conf["comparisons"][i_idx]["comparison"]
             s_comp = s_conf["comparisons"][s_idx]["comparison"]
             # Ploidy is really a modeling choice, so it is not copied
-            for key in (
-                "path",
-                "genotypes_are_diploid",
-                "markers_are_dominant",
-                "population_name_delimiter",
-                "population_name_is_prefix",
-                "constant_sites_removed",
-            ):
+            for key in pycoevolity.sim_study.REPLICATE_CONFIG_DATA_KEYS:
                 i_comp[key] = s_comp[key]
+            if data_treatment == "variable_sites_only":
+                i_comp["constant_sites_removed"] = True
+            elif data_treatment == "one_snp_per_locus":
+                i_comp["constant_sites_removed"] = True
+                i_comp["path"] = sim_nexus.one_snp_per_locus_path(
+                    s_comp["path"])
         eco_config.write_yaml_config(i_conf, i_out_path)
         sim_infer_config_paths.append((i_out_path, analysis_name))
     return sim_infer_config_paths
@@ -670,6 +680,7 @@ def run_simcoevolity(
     relax_triallelic_sites = False,
     output_nexus = False,
     compress_true_values_paths = True,
+    one_snp_per_locus_seeds = None,
     extra_returns = [],
 ):
     """
@@ -677,14 +688,30 @@ def run_simcoevolity(
     `sim_config_path` with simcoevolity, and write the replicate inference
     config of each analysis for each data set (see `create_sim_configs`).
 
-    `analyses` is a sequence of `(analysis name, inference config path)`
-    pairs, and `comparison_maps` is parallel to it. Paths are relative to
-    `working_dir` when one is given.
+    `analyses` is a sequence of `(analysis name, inference config path, data
+    treatment)` triples, and `comparison_maps` is parallel to it. Paths are
+    relative to `working_dir` when one is given.
+
+    If `one_snp_per_locus_seeds` (a sequence of `number_of_replicates`
+    seeds) is given, a one-SNP-per-locus copy of each simulated (NEXUS) data
+    file of each data set is written (see
+    `pycoevolity.sim_nexus.write_one_snp_per_locus_copy`), using the `i`-th
+    seed for the `i`-th data set (in the order of increasing simulation
+    number).
 
     Returns `(run_time, replicates, *extra_returns)`, where `replicates` has
-    one `(true-values path, ((replicate config path, analysis name), ...))`
-    pair per simulated data set.
+    one `(true-values path, ((replicate config path, analysis name), ...),
+    one-SNP-per-locus seed or None)` triple per simulated data set, in the
+    order of increasing simulation number.
     """
+    if one_snp_per_locus_seeds is not None:
+        one_snp_per_locus_seeds = tuple(one_snp_per_locus_seeds)
+        if len(one_snp_per_locus_seeds) != number_of_replicates:
+            raise errors.PycoevolityError(
+                f"Expected {number_of_replicates} one-SNP-per-locus seeds "
+                f"(one per replicate), but got "
+                f"{len(one_snp_per_locus_seeds)}"
+            )
     out_dir = output_dir
     if working_dir:
         out_dir = os.path.abspath(
@@ -757,10 +784,11 @@ def run_simcoevolity(
             f"Expected {number_of_replicates} true-values files from "
             f"simcoevolity, but found {len(true_val_paths)}"
         )
-    sim_numbers = sorted([p.split("-")[-3] for p in true_val_paths])
-    
-    # (analysis name, inference config path) pairs
-    analyses = [(name, path) for name, path in analyses]
+    sim_numbers = sorted([p.split("-")[-3] for p in true_val_paths],
+        key = int)
+
+    # (analysis name, inference config path, data treatment) triples
+    analyses = [(name, path, data) for name, path, data in analyses]
     if working_dir:
         analyses = [
             (
@@ -771,11 +799,12 @@ def run_simcoevolity(
                         p,
                     )
                 ),
-            ) for name, p in analyses
+                data,
+            ) for name, p, data in analyses
         ]
     config_paths = []
     true_conf_paths = []
-    for sim_num in sim_numbers:
+    for rep_idx, sim_num in enumerate(sim_numbers):
         true_val_path = f"{full_prefix}simcoevolity-sim-{sim_num}-true-values.txt"
         if not os.path.isfile(true_val_path):
             raise errors.EcoevolityRunError(
@@ -790,6 +819,16 @@ def run_simcoevolity(
             raise errors.EcoevolityRunError(
                 f"Missing simcoevolity output file: {conf_path}")
         config_paths.append(conf_path)
+        one_snp_seed = None
+        if one_snp_per_locus_seeds is not None:
+            one_snp_seed = one_snp_per_locus_seeds[rep_idx]
+            conf_dir = os.path.dirname(conf_path)
+            s_conf = eco_config.get_yaml_config(conf_path)
+            for comp in s_conf["comparisons"]:
+                data_path = os.path.join(conf_dir,
+                    comp["comparison"]["path"])
+                sim_nexus.write_one_snp_per_locus_copy(data_path,
+                    one_snp_seed)
         sim_infer_config_paths = create_sim_configs(
             sim_config_path = conf_path,
             analyses = analyses,
@@ -804,7 +843,7 @@ def run_simcoevolity(
                 ) for c, analysis_name in sim_infer_config_paths
             ]
         true_conf_paths.append(
-            (true_val_path, tuple(sim_infer_config_paths))
+            (true_val_path, tuple(sim_infer_config_paths), one_snp_seed)
         )
 
     assert len(config_paths) == number_of_replicates
@@ -978,9 +1017,15 @@ def prepare_simulations(
     (or absolute). `output_dir` (relative to `working_dir`) is where
     simcoevolity writes its files.
 
-    Returns a dict: simulation name -> true-values path -> {"analyses":
-    analysis name -> {"replicate_inference_config", "variable_sites",
-    "chains", "sumcoevolity"}}.
+    If any analysis has the data treatment `one_snp_per_locus`, a seed is
+    drawn for each simulated data set (right after the simcoevolity seed of
+    its batch), and a one-SNP-per-locus copy of each of its data files is
+    written with it (see `run_simcoevolity`).
+
+    Returns a dict: simulation name -> true-values path ->
+    {"one_snp_per_locus_seed": seed or None, "analyses": analysis name ->
+    {"replicate_inference_config", "variable_sites", "chains",
+    "sumcoevolity"}}.
     """
     simulations = list(study["simulations"])
     analyses = list(study["analyses"])
@@ -1032,7 +1077,16 @@ def prepare_simulations(
             ) for analysis in analyses
         )
     analysis_configs = tuple(
-        (analysis["name"], analysis["config"]) for analysis in analyses)
+        (
+            analysis["name"],
+            analysis["config"],
+            analysis.get("data", pycoevolity.sim_study.DEFAULT_DATA_TREATMENT),
+        ) for analysis in analyses
+    )
+    # Every data set analyzed with one SNP per locus gets its own seed for
+    # choosing the SNPs (shared by every such analysis of the data set)
+    need_one_snp_seeds = any(data == "one_snp_per_locus"
+        for name, config, data in analysis_configs)
 
     if number_of_procs > number_of_sims:
         number_of_procs = number_of_sims
@@ -1067,6 +1121,11 @@ def prepare_simulations(
             while sim_seed_is_used(seed, used_sim_seeds):
                 seed = pycoevolity.rng_utils.get_safe_seed(rng)
             used_sim_seeds.add(seed)
+            one_snp_seeds = None
+            if need_one_snp_seeds:
+                one_snp_seeds = tuple(
+                    pycoevolity.rng_utils.get_safe_seed(rng)
+                    for _ in range(num_reps))
             results[sim_name][seed] = []
             task_kwargs.append(dict(
                 sim_config_path = sim["config"],
@@ -1086,6 +1145,7 @@ def prepare_simulations(
                 relax_triallelic_sites = opts["relax_triallelic_sites"],
                 output_nexus = opts["nexus"],
                 compress_true_values_paths = True,
+                one_snp_per_locus_seeds = one_snp_seeds,
                 extra_returns = (sim_name, seed),
             ))
 
@@ -1107,8 +1167,11 @@ def prepare_simulations(
         ret[sim_name] = {}
         for seed in results[sim_name]:
             true_val_config_paths = results[sim_name][seed]
-            for true_val_path, rep_config_paths in true_val_config_paths:
+            for (true_val_path, rep_config_paths,
+                    one_snp_seed) in true_val_config_paths:
                 ret[sim_name][true_val_path] = {}
+                ret[sim_name][true_val_path]["one_snp_per_locus_seed"] = (
+                    one_snp_seed)
                 ret[sim_name][true_val_path]["analyses"] = {}
                 rep_analyses = ret[sim_name][true_val_path]["analyses"]
                 for rep_inf_conf, analysis_name in rep_config_paths:
@@ -1186,6 +1249,7 @@ def run_analyses_on_sims(
     timeout = None,
     max_num_attempts = 3,
     output_dir = None,
+    data_treatments = None,
 ):
     """
     Run the ecoevolity chains of `sim_data` (the "simulations" of a
@@ -1193,6 +1257,12 @@ def run_analyses_on_sims(
     {"analyses": analysis name -> analysis}) that do not have a state log
     yet, and record the run time and state log path of each finished chain,
     and the numbers of variable sites of each analysis, in `sim_data`.
+
+    `data_treatments` maps analysis names to data treatments (None means
+    every analysis is `as_simulated`). The chains of `variable_sites_only`
+    analyses are run with `relax_constant_sites = True` (so ecoevolity
+    removes the constant sites); the other chains with
+    `relax_constant_sites`.
 
     The numbers of variable sites of an analysis are recorded by its first
     chain to finish; those of its other chains must match them (compared by
@@ -1268,6 +1338,10 @@ def run_analyses_on_sims(
         for true_vals_path, results_info in rep_data.items():
             for analysis_name, analysis in results_info["analyses"].items():
                 rep_inf_config = analysis["replicate_inference_config"]
+                relax_constant = relax_constant_sites
+                if data_treatments and (data_treatments.get(analysis_name) ==
+                        "variable_sites_only"):
+                    relax_constant = True
                 for seed, chain_info in analysis["chains"].items():
                     if not chain_info["state_log_path"]:
                         task_kwargs.append(dict(
@@ -1277,7 +1351,7 @@ def run_analyses_on_sims(
                             working_dir = working_dir,
                             eco_exe_dir = eco_exe_dir,
                             ignore_data = False,
-                            relax_constant_sites = relax_constant_sites,
+                            relax_constant_sites = relax_constant,
                             relax_missing_sites = relax_missing_sites,
                             relax_triallelic_sites = relax_triallelic_sites,
                             timeout = timeout,

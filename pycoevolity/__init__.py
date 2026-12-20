@@ -24,6 +24,7 @@ import pycoevolity.interop
 import pycoevolity.ecoevolity
 import pycoevolity.ecoevolity_config
 import pycoevolity.sim_study
+import pycoevolity.sim_nexus
 import pycoevolity.seq
 import pycoevolity.plotting
 import pycoevolity.rscripts

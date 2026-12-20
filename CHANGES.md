@@ -26,13 +26,27 @@ Changes
         config, and simcoevolity options: `singleton_sample_probability`,
         `locus_size`, `max_one_variable_site_per_locus`, `charsets`,
         `nexus`, and the `relax_*` options) and the analyses (each with a
-        name, an optional label, and an ecoevolity config), and sets the
-        number of chains per analysis and the burn-in; every analysis is run
-        on every simulated data set. The study file is checked before
-        anything is simulated (unknown keys, types, unique names and labels,
-        existing configs, and simcoevolity options that cannot be used with
-        configs that remove constant sites), and its format is described on
-        the documentation website. The configs' data files can be YAML
+        name, an optional label, an ecoevolity config, and the data to
+        analyze), and sets the number of chains per analysis and the
+        burn-in; every analysis is run on every simulated data set. An
+        analysis's `data` is `as_simulated` (the default; the simulated
+        data as they are), `one_snp_per_locus` (a copy of each simulated
+        NEXUS file with one randomly chosen variable site per locus, shared
+        by every such analysis of a data set and chosen with a seed recorded
+        in the JSON file, analyzed with `constant_sites_removed: true`), or
+        `variable_sites_only` (the simulated data analyzed with
+        `constant_sites_removed: true`, so ecoevolity removes the constant
+        sites and corrects for doing so); for example, to compare analyzing
+        all the sites of linked loci with analyzing one SNP per locus. The
+        study file is checked before anything is simulated (unknown keys,
+        types, unique names and labels, existing configs, simcoevolity
+        options that cannot be used with configs that remove constant sites,
+        `one_snp_per_locus` analyses with simulations that do not simulate
+        loci in NEXUS files, and analyses that are identical for every
+        simulation), a warning is printed when a `variable_sites_only`
+        analysis is the same as an `as_simulated` one for a simulation
+        (whose config removes constant sites from every comparison), and its
+        format is described on the documentation website. The configs' data files can be YAML
         allele-count files or NEXUS alignments, and the comparisons of the
         analyses' configs are matched to those of the simulations' configs
         by their population labels (as reported by `ecoevolity --dry-run`,
@@ -47,6 +61,8 @@ Changes
         retries. Ctrl-C (or SIGTERM) stops it promptly, killing the running
         chains and recording the ones that finished in the JSON file, so a
         rerun only runs the rest. The JSON file is written atomically. The
+        chains of `variable_sites_only` analyses are run with
+        `--relax-constant-sites`. The
         numbers of variable sites of each analysis of a simulated data set
         are recorded with the population labels of their comparisons.
     -   `pyco-eco-sum-sims`: summarizes the results into a
@@ -112,8 +128,8 @@ Changes
     sizes of the descendant populations of each comparison, rather than the
     size of the first population only.
 -   Adding new library modules `ecoevolity`, `ecoevolity_config`, `sim_study`,
-    `plotting`, `interop`, `rng_utils`, and `math_utils`, and new argparse
-    validators and help formatters to `argparse_utils`.
+    `sim_nexus`, `plotting`, `interop`, `rng_utils`, and `math_utils`, and
+    new argparse validators and help formatters to `argparse_utils`.
 -   New package dependencies: matplotlib (>= 3.10), numpy, scipy, seaborn,
     scikit-learn, pandas, and pyyaml.
 -   Python 3.11 or newer is now required (scipy >= 1.16 requires it).

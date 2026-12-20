@@ -10,9 +10,16 @@ directory:
     <tmp>/study.yml
     <tmp>/configs/<name>.yml
 
-The parser reads only the YAML of the configs (for the constant-sites rule),
-so the configs have only `global_comparison_settings` (when a test needs it)
-and `comparisons` with data paths ('../data/<x>.nex') that do not exist.
+The parser reads only the YAML of the configs (for the constant-sites rule
+and the identical-analyses rule), so the configs have only
+`global_comparison_settings` (when a test needs it), `comparisons` with data
+paths ('../data/<x>.nex') that do not exist, and, when a test needs configs
+that differ in a model setting, an `event_time_prior`.
+
+Note that the configs written by `write_config` with the same settings are
+the same model (they differ at most in the keys that replicate configs take
+from the simulation config), so two analyses of them with the same `data`
+are identical (an error).
 
 The expected values are written out by hand from the study files.
 """
@@ -51,6 +58,15 @@ def parse_study_file(path):
     from pycoevolity import sim_study
     return sim_study.parse_study_file(path)
 
+def study_warnings(study):
+    from pycoevolity import sim_study
+    return sim_study.study_warnings(study)
+
+def event_time_prior(mean):
+    """A model setting, to make configs that are different models."""
+    return {"event_time_prior": {"exponential_distribution": {
+        "mean": {"value": mean, "estimate": False}}}}
+
 
 class StudyFileTestCase(PycoevolityTestCase):
 
@@ -73,13 +89,17 @@ class StudyFileTestCase(PycoevolityTestCase):
         self.tear_down()
 
     def write_config(self, name, global_setting = "absent",
-            comparison_settings = ("absent", "absent", "absent")):
+            comparison_settings = ("absent", "absent", "absent"),
+            extra = None):
         """
         Write configs/<name> with three comparisons (COMP_PATHS). Each
         setting is True, False, or "absent" (the key is left out); the
-        comparison settings are per comparison.
+        comparison settings are per comparison. `extra` (a dict) is added
+        to the top level of the config (e.g., a model setting).
         """
         config = {}
+        if extra:
+            config.update(extra)
         if global_setting != "absent":
             config["global_comparison_settings"] = {
                 "ploidy": 2,
@@ -92,6 +112,13 @@ class StudyFileTestCase(PycoevolityTestCase):
                 comp["constant_sites_removed"] = setting
             comps.append({"comparison": comp})
         config["comparisons"] = comps
+        path = os.path.join(self.config_dir, name)
+        with open(path, "w") as f:
+            yaml.safe_dump(config, f, sort_keys = False)
+        return path
+
+    def write_yaml_config(self, name, config):
+        """Write the dict `config` to configs/<name>."""
         path = os.path.join(self.config_dir, name)
         with open(path, "w") as f:
             yaml.safe_dump(config, f, sort_keys = False)
@@ -153,9 +180,12 @@ class ParseStudyFileTestCase(StudyFileTestCase):
 
     def test_full_example(self):
         # Two simulations (not in alphabetical order, to check the order is
-        # kept) of the same config, two analyses of the same config, and an
-        # analysis of another config given by an absolute path
-        self.write_config("other.yml")
+        # kept) of the same config, two analyses of the same config (with
+        # different data, so they are not identical), and an analysis of
+        # another config (another model) given by an absolute path
+        self.write_config("other.yml",
+            extra = {"event_time_prior": {"exponential_distribution":
+                {"mean": {"value": 0.5, "estimate": False}}}})
         study = {
             "simulations": [
                 {
@@ -190,14 +220,15 @@ class ParseStudyFileTestCase(StudyFileTestCase):
             ],
             "analyses": [
                 {
-                    "name": "all-sites",
-                    "label": "All sites",
+                    "name": "as-simulated",
+                    "label": "As simulated",
                     "config": "configs/infer.yml",
-                    "data": "all_sites",
+                    "data": "as_simulated",
                 },
                 {
                     "name": "again",
                     "config": "configs/infer.yml",
+                    "data": "variable_sites_only",
                 },
                 {
                     "name": "1st",
@@ -249,22 +280,22 @@ class ParseStudyFileTestCase(StudyFileTestCase):
             ],
             "analyses": [
                 {
-                    "name": "all-sites",
-                    "label": "All sites",
+                    "name": "as-simulated",
+                    "label": "As simulated",
                     "config": self.abs_config("infer.yml"),
-                    "data": "all_sites",
+                    "data": "as_simulated",
                 },
                 {
                     "name": "again",
                     "label": "again",
                     "config": self.abs_config("infer.yml"),
-                    "data": "all_sites",
+                    "data": "variable_sites_only",
                 },
                 {
                     "name": "1st",
                     "label": "Other",
                     "config": self.abs_config("other.yml"),
-                    "data": "all_sites",
+                    "data": "as_simulated",
                 },
             ],
             "number_of_chains": 3,
@@ -284,7 +315,7 @@ class ParseStudyFileTestCase(StudyFileTestCase):
                 "name": "infer",
                 "label": "infer",
                 "config": self.abs_config("infer.yml"),
-                "data": "all_sites",
+                "data": "as_simulated",
             }],
             "number_of_chains": 2,
             "burnin": 101,
@@ -304,7 +335,7 @@ class ParseStudyFileTestCase(StudyFileTestCase):
                 "name": "infer",
                 "label": "infer",
                 "config": self.abs_config("infer.yml"),
-                "data": "all_sites",
+                "data": "as_simulated",
             }],
             "number_of_chains": 2,
             "burnin": 101,
@@ -409,7 +440,8 @@ class ParseStudyFileTestCase(StudyFileTestCase):
             ],
             "analyses": [
                 {"name": "a1", "config": "configs/sim.yml"},
-                {"name": "a2", "config": "configs/sim.yml"},
+                {"name": "a2", "config": "configs/sim.yml",
+                    "data": "variable_sites_only"},
             ],
         }
         d = self.parse(study)
@@ -581,12 +613,12 @@ class StudyFileErrorsTestCase(StudyFileTestCase):
         study = self.minimal_study()
         study["analyses"][0]["label"] = "Same"
         study["analyses"].append({"name": "infer2", "label": "Same",
-            "config": "configs/infer.yml"})
+            "config": "configs/infer.yml", "data": "variable_sites_only"})
         self.assert_error(study, "Same")
         # A label equal to another entry's default label (its name)
         study = self.minimal_study()
         study["analyses"].append({"name": "infer2", "label": "infer",
-            "config": "configs/infer.yml"})
+            "config": "configs/infer.yml", "data": "variable_sites_only"})
         self.assert_error(study, "infer")
 
     def test_config_does_not_exist(self):
@@ -751,6 +783,508 @@ class ConstantSitesRuleTestCase(StudyFileTestCase):
         }
         self.assert_error(study, "bad-sim", "cs.yml",
             alternatives = [tuple(os.path.basename(p) for p in COMP_PATHS)])
+
+
+class DataTreatmentTestCase(StudyFileTestCase):
+    """The `data` of an analysis (round 2)."""
+
+    LINKED_NEXUS = {"nexus": True, "charsets": True}
+
+    def test_values(self):
+        for data, sim_options in (
+                ("as_simulated", {}),
+                ("variable_sites_only", {}),
+                ("one_snp_per_locus", self.LINKED_NEXUS)):
+            with self.subTest(data = data):
+                study = self.minimal_study(**sim_options)
+                study["analyses"][0]["data"] = data
+                d = self.parse(study)
+                self.assertEqual(d["analyses"][0]["data"], data)
+
+    def test_default_is_as_simulated(self):
+        d = self.parse(self.minimal_study())
+        self.assertEqual(d["analyses"][0]["data"], "as_simulated")
+
+    def test_all_sites_is_error(self):
+        # Renamed as_simulated in round 2
+        study = self.minimal_study()
+        study["analyses"][0]["data"] = "all_sites"
+        self.assert_error(study, "infer", "data", "all_sites")
+
+    def test_other_values_are_errors(self):
+        for value in ("one_snp", "variable_sites", "As_Simulated",
+                "as-simulated", "", None, ["as_simulated"]):
+            with self.subTest(value = value):
+                study = self.minimal_study(**self.LINKED_NEXUS)
+                study["analyses"][0]["data"] = value
+                self.assert_error(study, "infer", "data")
+
+
+class OneSnpPerLocusRuleTestCase(StudyFileTestCase):
+    """
+    If any analysis has `data: one_snp_per_locus`, every simulation needs
+    `nexus: true`, `charsets: true` or `locus_size` > 1, and not
+    `max_one_variable_site_per_locus: true`.
+    """
+
+    VALID_OPTIONS = (
+        {"nexus": True, "charsets": True},
+        {"nexus": True, "locus_size": 2},
+        {"nexus": True, "locus_size": 1000},
+        {"nexus": True, "charsets": True, "locus_size": 1},
+        {"nexus": True, "charsets": True,
+            "max_one_variable_site_per_locus": False},
+        {"nexus": True, "charsets": False, "locus_size": 3,
+            "singleton_sample_probability": 0.5},
+    )
+
+    # (options, the option at fault: each string of the tuple is a name the
+    # message may use)
+    INVALID_OPTIONS = (
+        ({}, ("nexus",)),
+        ({"charsets": True}, ("nexus",)),
+        ({"nexus": False, "charsets": True}, ("nexus",)),
+        ({"locus_size": 5}, ("nexus",)),
+        ({"nexus": True}, ("charsets", "locus_size")),
+        ({"nexus": True, "locus_size": 1}, ("charsets", "locus_size")),
+        ({"nexus": True, "charsets": False, "locus_size": 1},
+            ("charsets", "locus_size")),
+        ({"nexus": True, "charsets": True,
+            "max_one_variable_site_per_locus": True},
+            ("max_one_variable_site_per_locus",)),
+        ({"nexus": True, "locus_size": 10,
+            "max_one_variable_site_per_locus": True},
+            ("max_one_variable_site_per_locus",)),
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.write_config("model-b.yml", extra = event_time_prior(0.5))
+
+    def study(self, *sim_options, data = "one_snp_per_locus"):
+        """
+        One simulation per item of `sim_options` ('good-sim' for the first,
+        'bad-sim' for the second), and two analyses: 'plain' (model-b.yml,
+        as_simulated) and 'one-snp' (infer.yml, `data`).
+        """
+        names = ("good-sim", "bad-sim")
+        return {
+            "simulations": [{
+                "name": name,
+                "config": "configs/sim.yml",
+                "simcoevolity_options": dict(options),
+            } for name, options in zip(names, sim_options)],
+            "analyses": [
+                {"name": "plain", "config": "configs/model-b.yml"},
+                {"name": "one-snp", "config": "configs/infer.yml",
+                    "data": data},
+            ],
+        }
+
+    def test_valid(self):
+        for options in self.VALID_OPTIONS:
+            with self.subTest(options = options):
+                d = self.parse(self.study(self.VALID_OPTIONS[0], options))
+                self.assertEqual(
+                    [a["data"] for a in d["analyses"]],
+                    ["as_simulated", "one_snp_per_locus"])
+
+    def test_invalid(self):
+        # Only the second simulation breaks the rule
+        for options, fault in self.INVALID_OPTIONS:
+            with self.subTest(options = options):
+                self.assert_error(
+                    self.study(self.VALID_OPTIONS[0], options),
+                    "one-snp", "bad-sim",
+                    alternatives = [fault])
+
+    def test_invalid_first_simulation(self):
+        for options, fault in self.INVALID_OPTIONS:
+            with self.subTest(options = options):
+                study = self.study(options, self.VALID_OPTIONS[1])
+                study["simulations"][0]["name"] = "bad-sim"
+                study["simulations"][1]["name"] = "good-sim"
+                self.assert_error(study, "one-snp", "bad-sim",
+                    alternatives = [fault])
+
+    def test_no_rule_without_one_snp_per_locus(self):
+        for data in ("as_simulated", "variable_sites_only"):
+            for options, _ in self.INVALID_OPTIONS:
+                with self.subTest(data = data, options = options):
+                    d = self.parse(self.study(options, data = data))
+                    self.assertEqual(d["analyses"][1]["data"], data)
+
+    def test_entry_errors_come_first(self):
+        # An unknown key in an entry is reported, rather than the rule
+        study = self.study(self.VALID_OPTIONS[0], {})
+        study["analyses"][0]["lable"] = "x"
+        self.assert_error(study, "lable")
+        study = self.study(self.VALID_OPTIONS[0], {"nexsu": True})
+        self.assert_error(study, "nexsu")
+
+
+class IdenticalAnalysesTestCase(StudyFileTestCase):
+    """
+    Two analyses that are the same (same model and same effective data
+    treatment) for every simulation are an error.
+    """
+
+    LINKED_NEXUS = {"nexus": True, "charsets": True}
+
+    def setUp(self):
+        super().setUp()
+        # Simulation configs: sim.yml keeps constant sites (no setting);
+        # removed.yml removes them from every comparison (global setting);
+        # removed-per-comp.yml from every comparison (per comparison);
+        # partial.yml from two of the three comparisons
+        self.write_config("removed.yml", True)
+        self.write_config("removed-per-comp.yml", "absent",
+            (True, True, True))
+        self.write_config("partial.yml", True, (False, "absent", "absent"))
+        # Models: infer.yml (see StudyFileTestCase), and these two, which
+        # differ from it and each other in a model setting
+        self.write_config("model-b.yml", extra = event_time_prior(0.5))
+        self.write_config("model-c.yml", extra = event_time_prior(0.25))
+
+    def write_m1_m2(self):
+        """
+        Two configs that are the same model: they differ only in the keys
+        that replicate configs take from the simulation config (in
+        global_comparison_settings and in the comparisons).
+        """
+        model = {
+            "event_model_prior": {"dirichlet_process": {"parameters": {
+                "concentration": {"value": 1.5, "estimate": False}}}},
+        }
+        model.update(event_time_prior(0.1))
+        m1 = dict(model)
+        m1["global_comparison_settings"] = {
+            "ploidy": 2,
+            "genotypes_are_diploid": True,
+            "markers_are_dominant": False,
+            "population_name_delimiter": "-",
+            "population_name_is_prefix": True,
+            "constant_sites_removed": False,
+            "equal_population_sizes": True,
+        }
+        m1["comparisons"] = [
+            {"comparison": {"path": "../data/a.nex",
+                "constant_sites_removed": False,
+                "population_name_delimiter": "_"}},
+            {"comparison": {"path": "../data/b.nex",
+                "parameters": {"freq_1": {"value": 0.5,
+                    "estimate": False}}}},
+        ]
+        m2 = dict(model)
+        m2["global_comparison_settings"] = {
+            "ploidy": 2,
+            "genotypes_are_diploid": False,
+            "markers_are_dominant": True,
+            "population_name_delimiter": " ",
+            "population_name_is_prefix": False,
+            "constant_sites_removed": True,
+            "equal_population_sizes": True,
+        }
+        m2["comparisons"] = [
+            {"comparison": {"path": "other/x.yml",
+                "constant_sites_removed": True,
+                "genotypes_are_diploid": False,
+                "population_name_is_prefix": True}},
+            {"comparison": {"path": "other/y.yml",
+                "markers_are_dominant": False,
+                "parameters": {"freq_1": {"value": 0.5,
+                    "estimate": False}}}},
+        ]
+        self.write_yaml_config("m1.yml", m1)
+        self.write_yaml_config("m2.yml", m2)
+        return m1, m2
+
+    def study(self, simulations, analyses):
+        """
+        `simulations`: (name, config, options); `analyses`: (name, config,
+        data or None for the default).
+        """
+        study = {"simulations": [], "analyses": []}
+        for name, config, options in simulations:
+            study["simulations"].append({"name": name,
+                "config": f"configs/{config}",
+                "simcoevolity_options": dict(options)})
+        for name, config, data in analyses:
+            a = {"name": name, "config": f"configs/{config}"}
+            if data is not None:
+                a["data"] = data
+            study["analyses"].append(a)
+        return study
+
+    def assert_identical(self, study, first = "alpha-analysis",
+            second = "omega-analysis"):
+        return self.assert_error(study, first, second)
+
+    def test_same_config_and_data(self):
+        # An error whatever the simulations
+        for data, sim_options in (
+                (None, {}),
+                ("as_simulated", {}),
+                ("as_simulated", self.LINKED_NEXUS),
+                ("variable_sites_only", {}),
+                ("one_snp_per_locus", self.LINKED_NEXUS),
+                ("one_snp_per_locus",
+                    {"nexus": True, "locus_size": 5})):
+            for sim_config in ("sim.yml", "removed.yml", "partial.yml"):
+                if sim_options and sim_config != "sim.yml":
+                    # Linked loci cannot be simulated without constant sites
+                    continue
+                with self.subTest(data = data, sim_config = sim_config,
+                        sim_options = sim_options):
+                    self.assert_identical(self.study(
+                        [("sim", sim_config, sim_options)],
+                        [("alpha-analysis", "infer.yml", data),
+                         ("omega-analysis", "infer.yml", data)]))
+
+    def test_default_and_explicit_as_simulated(self):
+        self.assert_identical(self.study(
+            [("sim", "sim.yml", {})],
+            [("alpha-analysis", "infer.yml", None),
+             ("omega-analysis", "infer.yml", "as_simulated")]))
+
+    def test_identical_analyses_need_not_be_adjacent(self):
+        self.assert_identical(self.study(
+            [("sim", "sim.yml", {})],
+            [("alpha-analysis", "infer.yml", "variable_sites_only"),
+             ("middle", "model-b.yml", "variable_sites_only"),
+             ("other", "infer.yml", "as_simulated"),
+             ("omega-analysis", "infer.yml", "variable_sites_only")]))
+
+    def test_same_file_by_different_paths(self):
+        study = self.study(
+            [("sim", "sim.yml", {})],
+            [("alpha-analysis", "infer.yml", None),
+             ("omega-analysis", "infer.yml", None)])
+        study["analyses"][1]["config"] = "configs/../configs/infer.yml"
+        self.assert_identical(study)
+        study["analyses"][1]["config"] = self.abs_config("infer.yml")
+        self.assert_identical(study)
+
+    def test_configs_equal_apart_from_copied_keys(self):
+        # Different files (and data paths, and constant_sites_removed, and
+        # the other copied settings), but the same model
+        self.write_m1_m2()
+        for data in ("as_simulated", "variable_sites_only"):
+            with self.subTest(data = data):
+                self.assert_identical(self.study(
+                    [("sim", "sim.yml", {})],
+                    [("alpha-analysis", "m1.yml", data),
+                     ("omega-analysis", "m2.yml", data)]))
+        # The configs written by write_config differ only in the files'
+        # names
+        self.assert_identical(self.study(
+            [("sim", "sim.yml", {})],
+            [("alpha-analysis", "infer.yml", None),
+             ("omega-analysis", "sim.yml", None)]))
+
+    def test_configs_that_differ_in_a_model_setting(self):
+        m1, _ = self.write_m1_m2()
+        # A model setting at the top level
+        m3 = dict(m1)
+        m3.update(event_time_prior(0.2))
+        self.write_yaml_config("m3.yml", m3)
+        # A model setting in global_comparison_settings
+        m4 = dict(m1)
+        m4["global_comparison_settings"] = dict(
+            m1["global_comparison_settings"], ploidy = 1)
+        self.write_yaml_config("m4.yml", m4)
+        # A model setting of a comparison
+        m5 = dict(m1)
+        m5["comparisons"] = [m1["comparisons"][0],
+            {"comparison": {"path": "../data/b.nex",
+                "parameters": {"freq_1": {"value": 0.4,
+                    "estimate": False}}}}]
+        self.write_yaml_config("m5.yml", m5)
+        for other in ("m3.yml", "m4.yml", "m5.yml"):
+            for data in ("as_simulated", "variable_sites_only"):
+                with self.subTest(other = other, data = data):
+                    d = self.parse(self.study(
+                        [("sim", "removed.yml", {})],
+                        [("alpha-analysis", "m1.yml", data),
+                         ("omega-analysis", other, data)]))
+                    self.assertEqual(len(d["analyses"]), 2)
+        d = self.parse(self.study(
+            [("sim", "sim.yml", {})],
+            [("alpha-analysis", "infer.yml", None),
+             ("omega-analysis", "model-b.yml", None)]))
+        self.assertEqual(len(d["analyses"]), 2)
+
+    def test_as_simulated_and_variable_sites_only_all_removed(self):
+        # Every simulation removes the constant sites of every comparison
+        # (by the global setting or per comparison), so variable_sites_only
+        # is the same as as_simulated for every simulation
+        for sims in (
+                [("sim", "removed.yml", {})],
+                [("sim", "removed-per-comp.yml", {})],
+                [("s1", "removed.yml", {}),
+                 ("s2", "removed-per-comp.yml", {})]):
+            for first, second in (
+                    ("as_simulated", "variable_sites_only"),
+                    ("variable_sites_only", "as_simulated"),
+                    (None, "variable_sites_only")):
+                with self.subTest(sims = sims, first = first,
+                        second = second):
+                    self.assert_identical(self.study(sims,
+                        [("alpha-analysis", "infer.yml", first),
+                         ("omega-analysis", "infer.yml", second)]))
+        # The same, with configs that are the same model
+        self.write_m1_m2()
+        self.assert_identical(self.study(
+            [("sim", "removed.yml", {})],
+            [("alpha-analysis", "m1.yml", "as_simulated"),
+             ("omega-analysis", "m2.yml", "variable_sites_only")]))
+
+    def test_as_simulated_and_variable_sites_only_one_removed(self):
+        # Only one of the two simulations removes the constant sites; the
+        # analyses differ for the other, so this is not an error, but a
+        # warning
+        for sims in (
+                [("s-removed", "removed.yml", {}), ("s-kept", "sim.yml", {})],
+                [("s-kept", "sim.yml", {}), ("s-removed", "removed.yml", {})],
+                [("s-removed", "removed.yml", {}),
+                 ("s-kept", "partial.yml", {})]):
+            with self.subTest(sims = sims):
+                d = self.parse(self.study(sims,
+                    [("plain", "infer.yml", "as_simulated"),
+                     ("vso", "infer.yml", "variable_sites_only")]))
+                warnings = study_warnings(d)
+                self.assertEqual(len(warnings), 1)
+                w = warnings[0]
+                for s in ("s-removed", "vso", "as_simulated", "plain"):
+                    self.assertIn(s, w)
+                self.assertNotIn("s-kept", w)
+
+    def test_as_simulated_and_variable_sites_only_none_removed(self):
+        for sim_config in ("sim.yml", "partial.yml"):
+            with self.subTest(sim_config = sim_config):
+                d = self.parse(self.study(
+                    [("s1", sim_config, {}), ("s2", "sim.yml", {})],
+                    [("plain", "infer.yml", "as_simulated"),
+                     ("vso", "infer.yml", "variable_sites_only")]))
+                self.assertEqual(study_warnings(d), [])
+
+    def test_one_snp_per_locus_and_others(self):
+        # one_snp_per_locus is never a no-op, so it is never identical to
+        # an analysis with another treatment of the same config
+        for other in (None, "as_simulated", "variable_sites_only"):
+            with self.subTest(other = other):
+                d = self.parse(self.study(
+                    [("sim", "sim.yml", self.LINKED_NEXUS)],
+                    [("plain", "infer.yml", other),
+                     ("one-snp", "infer.yml", "one_snp_per_locus")]))
+                self.assertEqual([a["name"] for a in d["analyses"]],
+                    ["plain", "one-snp"])
+
+    def test_checked_after_other_errors(self):
+        study = self.study(
+            [("sim", "sim.yml", {})],
+            [("alpha-analysis", "infer.yml", None),
+             ("omega-analysis", "infer.yml", None)])
+        study["simulations"][0]["simcoevolity_options"] = {"nexsu": True}
+        self.assert_error(study, "nexsu")
+
+
+class StudyWarningsTestCase(StudyFileTestCase):
+    """
+    study_warnings: one warning per (simulation whose config removes the
+    constant sites of every comparison, variable_sites_only analysis).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.write_config("removed.yml", True)
+        self.write_config("removed-per-comp.yml", False, (True, True, True))
+        self.write_config("model-b.yml", extra = event_time_prior(0.5))
+        self.write_config("model-c.yml", extra = event_time_prior(0.25))
+
+    def warnings(self, simulations, analyses):
+        """
+        `simulations`: (name, config); `analyses`: (name, config, data).
+        """
+        study = {
+            "simulations": [{"name": n, "config": f"configs/{c}"}
+                for n, c in simulations],
+            "analyses": [{"name": n, "config": f"configs/{c}", "data": d}
+                for n, c, d in analyses],
+        }
+        return study_warnings(self.parse(study))
+
+    def test_no_variable_sites_only_analysis(self):
+        self.assertEqual(self.warnings(
+            [("s-glob", "removed.yml"), ("s-comp", "removed-per-comp.yml")],
+            [("plain", "infer.yml", "as_simulated"),
+             ("other", "model-b.yml", "as_simulated")]),
+            [])
+
+    def test_one_per_simulation_and_analysis(self):
+        warnings = self.warnings(
+            [("s-glob", "removed.yml"), ("s-kept", "sim.yml"),
+             ("s-comp", "removed-per-comp.yml")],
+            [("vso-one", "infer.yml", "variable_sites_only"),
+             ("plain", "model-b.yml", "as_simulated"),
+             ("vso-two", "model-c.yml", "variable_sites_only")])
+        self.assertIsInstance(warnings, list)
+        expected = (("s-glob", "vso-one"), ("s-glob", "vso-two"),
+            ("s-comp", "vso-one"), ("s-comp", "vso-two"))
+        self.assertEqual(len(warnings), len(expected))
+        for w, (sim, analysis) in zip(warnings, expected):
+            self.assertIsInstance(w, str)
+            self.assertIn(sim, w)
+            self.assertIn(analysis, w)
+            self.assertIn("as_simulated", w)
+            self.assertNotIn("s-kept", w)
+            other_sim = "s-comp" if sim == "s-glob" else "s-glob"
+            self.assertNotIn(other_sim, w)
+
+    def test_settings_of_every_comparison(self):
+        # (global setting, comparison settings) -> whether every comparison
+        # removes constant sites (a comparison's setting overrides the
+        # global one; the default is false), by hand
+        settings = (
+            ("absent", ("absent", "absent", "absent"), False),
+            (False, ("absent", "absent", "absent"), False),
+            (True, ("absent", "absent", "absent"), True),
+            ("absent", (True, True, True), True),
+            (False, (True, True, True), True),
+            (True, (True, "absent", True), True),
+            ("absent", (True, True, "absent"), False),
+            ("absent", (True, True, False), False),
+            (True, (False, "absent", "absent"), False),
+            (True, ("absent", "absent", False), False),
+            (False, (True, "absent", True), False),
+        )
+        for global_setting, comp_settings, all_removed in settings:
+            self.write_config("cs.yml", global_setting, comp_settings)
+            with self.subTest(global_setting = global_setting,
+                    comp_settings = comp_settings):
+                warnings = self.warnings(
+                    [("the-sim", "cs.yml")],
+                    [("plain", "model-b.yml", "as_simulated"),
+                     ("vso", "infer.yml", "variable_sites_only")])
+                if all_removed:
+                    self.assertEqual(len(warnings), 1)
+                    for s in ("the-sim", "vso", "as_simulated"):
+                        self.assertIn(s, warnings[0])
+                else:
+                    self.assertEqual(warnings, [])
+
+    def test_names_the_identical_analysis(self):
+        warnings = self.warnings(
+            [("s-removed", "removed.yml"), ("s-kept", "sim.yml")],
+            [("first", "model-b.yml", "as_simulated"),
+             ("plain", "infer.yml", "as_simulated"),
+             ("vso", "infer.yml", "variable_sites_only")])
+        self.assertEqual(len(warnings), 1)
+        for s in ("s-removed", "vso", "as_simulated", "plain"):
+            self.assertIn(s, warnings[0])
+        # Not identical to the as_simulated analysis of another model
+        self.assertNotIn("first", warnings[0])
+        self.assertNotIn("s-kept", warnings[0])
 
 
 if __name__ == '__main__':

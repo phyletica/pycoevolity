@@ -1,6 +1,8 @@
 ---
 # Like exp.yml (an inference config with a fixed mean of the exponential
-# prior on event times), but with the comparisons in the order 3, 1, 2.
+# prior on event times), but with the comparisons in the order 3, 1, 2, and
+# another fixed mean (0.03), so that it is another model than exp.yml (two
+# analyses of the same model and data are an error in a study file).
 event_model_prior:
     dirichlet_process:
         parameters:
@@ -15,7 +17,7 @@ event_model_prior:
 event_time_prior:
     exponential_distribution:
         mean:
-            value: 0.02
+            value: 0.03
             estimate: false
 
 operator_settings:
