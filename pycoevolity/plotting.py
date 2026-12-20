@@ -686,6 +686,12 @@ def plot_heatmap(
     **kwargs):
     outline_identity = kwargs.pop('outline_identity', True)
     d = data.pivot(index = index, columns = columns, values = values)
+    if kwargs.get('annot') is True:
+        # Write the count of each cell, leaving empty cells blank (zeros
+        # would only crowd the plot, and the corner cells hold the
+        # annotations of annotate_heatmap)
+        kwargs['annot'] = d.map(lambda v: "" if v == 0 else f"{v:g}")
+        kwargs['fmt'] = ""
     ax = sns.heatmap(d, **kwargs)
     ax.invert_yaxis()
     if outline_identity:
@@ -752,7 +758,7 @@ def ax_compare_samples_to_cdf(
     )
     ax.set(
         xlabel = "X",
-        ylabel = "Cumulative density",
+        ylabel = "Cumulative probability",
     )
     if include_ks_test:
         prob_arg = prob_dist
@@ -803,6 +809,7 @@ def ax_compare_nevents_samples_to_cdf(
         ylabel = "Cumulative probability",
         xlim = (1, number_of_comparisons),
     )
+    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer = True))
     if include_ks_test:
         res = st.kstest(
             samples,
@@ -1319,6 +1326,8 @@ def plot_violin(
     vio_kwargs = {
         'inner' : 'point',
         # 'inner' : None,
+        # Stop the densities at the smallest and largest values
+        'cut' : 0,
     }
     vio_kwargs.update(violin_kwargs)
     cat_labels = tuple(df[categorical_col].unique())
@@ -1371,6 +1380,7 @@ def plot_violin(
             bracket_bottom = limits[1] + dodge
             bracket_top = bracket_bottom + bracket_depth
             existing_end_points = []
+            highest_label_y = None
             for cat1, cat2 in comparisons:
                 if cat1 not in cat_labels:
                     sys.stderr.write(
@@ -1432,6 +1442,9 @@ def plot_violin(
                     **bracket_kwargs,
                 )
                 bracket_label_y = bracket_top + level_bump + bracket_depth
+                if (highest_label_y is None) or (
+                        bracket_label_y > highest_label_y):
+                    highest_label_y = bracket_label_y
                 bracket_label_x = sum((x1, x2)) / 2.0
                 bracket_label = f"{greater_symbol}\n$p = {wtest.pvalue:.2g}$"
                 ax.text(
@@ -1439,6 +1452,12 @@ def plot_violin(
                     bracket_label,
                     **bracket_label_args,
                 )
+            if highest_label_y is not None:
+                # Make room above the highest bracket for its (two-line)
+                # label, which the axes' limits do not include on their own
+                label_top = highest_label_y + (3.5 * dodge)
+                if label_top > ax.get_ylim()[1]:
+                    ax.set_ylim(top = label_top)
     if spaghettify and spaghettify_col:
         spag_kwargs = {
             'color' : '0.7',

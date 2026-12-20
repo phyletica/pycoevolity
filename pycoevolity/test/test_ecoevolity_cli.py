@@ -58,6 +58,8 @@ import warnings
 import yaml
 import pandas as pd
 import matplotlib
+import matplotlib.collections
+import scipy.stats
 matplotlib.use("Agg")
 
 import pycoevolity
@@ -564,7 +566,7 @@ class SimStudyTestCase(StudyTestCase):
         self.assertGreater(len(violin_grid.call_args_list), 0)
         for call in violin_grid.call_args_list:
             self.assertEqual(call.kwargs["plot_label_template"],
-                "True model: {col_name}")
+                "Simulation: {col_name}")
             # One plot per simulation, with a violin per analysis, labeled
             # with the study file's labels
             data = call.kwargs["data"]
@@ -576,8 +578,7 @@ class SimStudyTestCase(StudyTestCase):
             sorted(f"{e}.png" for e in self.EXPECTED_PLOTS))
 
     def test_viz_label_options_take_study_labels(self):
-        # -o/--config-label-order and -c/--comparison take the labels of
-        # the study file
+        # --order and -c/--comparison take the labels of the study file
         plot_dir = os.path.join(self.base, "plots-labels")
         real_violin_grid = pycoevolity.plotting.plot_violin_grid
         with mock.patch("pycoevolity.plotting.plot_violin_grid",
@@ -585,7 +586,7 @@ class SimStudyTestCase(StudyTestCase):
             _, err = run_cli(viz_cli.main, [
                 "--output-dir", plot_dir,
                 "--plot-ext", "png",
-                "-o", "Exp; Hyper-exp; Hyper sim",
+                "--order", "Exp; Hyper-exp; Hyper sim",
                 "-c", "Exp", "Hyper-exp",
                 self.summary_path,
             ])
@@ -603,14 +604,14 @@ class SimStudyTestCase(StudyTestCase):
 
     def test_viz_unknown_order_label_is_an_error(self):
         # A label that is not a simulation or analysis label (here, a
-        # directory given to -o by mistake) is an error that names it and
-        # lists the labels; no plots are written
+        # misspelled analysis label) is an error that names it and lists the
+        # labels; no plots are written
         plot_dir = os.path.join(self.base, "plots-unknown")
         with self.assertRaises(SystemExit) as cm:
             run_cli(viz_cli.main, [
-                "--output-dir", plot_dir,
+                "-o", plot_dir,
                 "--plot-ext", "png",
-                "-o", "Exp; plots/; Hyper sim",
+                "--order", "Exp; Hyper exp; Hyper sim",
                 self.summary_path,
             ])
         self.assertEqual(cm.exception.code, 1)
@@ -622,18 +623,19 @@ class SimStudyTestCase(StudyTestCase):
                 contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit):
                 viz_cli.main([
-                    "--output-dir", os.path.join(self.base, "plots-msg"),
-                    "-o", "Exp; plots/; Hyper sim",
+                    "-o", os.path.join(self.base, "plots-msg"),
+                    "--order", "Exp; Hyper exp; Hyper sim",
                     self.summary_path,
                 ])
         msg = err.getvalue()
         self.assertIn("ERROR:", msg)
-        self.assertIn("'plots/'", msg)
-        self.assertNotIn("'Exp', 'plots/'", msg)
+        self.assertIn("--order", msg)
+        self.assertNotIn("config-label-order", msg)
+        self.assertIn("'Hyper exp'", msg)
+        self.assertNotIn("'Exp', 'Hyper exp'", msg)
         self.assertIn("The simulation labels are: 'Hyper sim'", msg)
         self.assertIn("'Exp'", msg.split("The analysis labels are:")[1])
         self.assertIn("'Hyper-exp'", msg.split("The analysis labels are:")[1])
-        self.assertIn("--output-dir", msg)
 
     def test_viz_unknown_comparison_label_is_an_error(self):
         # A label given to -c that is not an analysis label (here, a
@@ -669,7 +671,7 @@ class SimStudyTestCase(StudyTestCase):
             run_cli(viz_cli.main, [
                 "--output-dir", plot_dir,
                 "--plot-ext", "png",
-                "-o", "Hyper-exp; Exp",
+                "--order", "Hyper-exp; Exp",
                 self.summary_path,
             ])
         self.assertEqual(len(grids), 1)
@@ -691,6 +693,69 @@ class SimStudyTestCase(StudyTestCase):
         messages = [str(w.message) for w in caught]
         self.assertFalse([m for m in messages if "tight_layout" in m],
                 messages)
+
+    def test_viz_short_output_dir(self):
+        # -o/--output-dir is the directory of the plots
+        plot_dir = os.path.join(self.base, "plots-short-o")
+        run_cli(viz_cli.main, [
+            "-o", plot_dir,
+            "--plot-ext", "png",
+            self.summary_path,
+        ])
+        self.assertEqual(
+            sorted(os.listdir(plot_dir)),
+            sorted(f"{e}.png" for e in self.EXPECTED_PLOTS))
+
+    def heatmap_cell_counts(self, extra_args, plot_dir):
+        """
+        Run viz-sims and return, for each plot of the number-of-events heat
+        map, the numbers written in its cells (texts that are only a
+        number).
+        """
+        real_heatmap_grid = pycoevolity.plotting.plot_nevents_heatmap_grid
+        grids = []
+        def heatmap_grid(*args, **kwargs):
+            grid = real_heatmap_grid(*args, **kwargs)
+            grids.append(grid)
+            return grid
+        with mock.patch("pycoevolity.plotting.plot_nevents_heatmap_grid",
+                side_effect = heatmap_grid):
+            run_cli(viz_cli.main, [
+                "-o", plot_dir,
+                "--plot-ext", "png",
+                *extra_args,
+                self.summary_path,
+            ])
+        self.assertEqual(len(grids), 1)
+        counts = []
+        for ax in grids[0].axes.flat:
+            numbers = []
+            for text in ax.texts:
+                try:
+                    numbers.append(float(text.get_text()))
+                except ValueError:
+                    pass
+            counts.append(numbers)
+        return counts
+
+    def test_viz_heatmap_counts_hidden_by_default(self):
+        counts = self.heatmap_cell_counts([],
+            os.path.join(self.base, "plots-no-counts"))
+        self.assertEqual(len(counts), len(ANALYSES))
+        for numbers in counts:
+            self.assertEqual(numbers, [])
+
+    def test_viz_heatmap_counts_flag(self):
+        # With --heatmap-counts, each cell shows its count; each analysis's
+        # counts add up to the number of simulated data sets
+        counts = self.heatmap_cell_counts(["--heatmap-counts"],
+            os.path.join(self.base, "plots-counts"))
+        self.assertEqual(len(counts), len(ANALYSES))
+        for numbers in counts:
+            self.assertGreater(len(numbers), 0)
+            self.assertEqual(sum(numbers), NUM_SIMS)
+            # Empty cells are left blank
+            self.assertNotIn(0.0, numbers)
 
     def test_viz_help_has_no_config_label_file(self):
         out = io.StringIO()
@@ -2802,6 +2867,222 @@ class OldFormatTestCase(unittest.TestCase):
         })
         # The relax option for the other chains is unchanged
         self.assertFalse(kwargs.get("relax_constant_sites", False))
+
+
+class EcoOptionNamesTestCase(unittest.TestCase):
+    """
+    The short options of the pyco-eco-* tools mean the same thing in every
+    tool (-e ecoevolity dir, -p processes, -o output dir, -s number of sims,
+    -b burn-in); options that used other meanings of these letters have only
+    long forms.
+    """
+
+    def setUp(self):
+        # Any existing file will do for the tools' path arguments
+        self.path = os.path.join(STUDY_DIR, "configs", "exp.yml")
+
+    def parse_ok(self, parse, argv):
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return parse([str(a) for a in argv])
+
+    def assert_rejected(self, parse, argv):
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                parse([str(a) for a in argv])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_viz_output_dir(self):
+        args = self.parse_ok(viz_cli.parse_cli_args,
+            ["-o", "plots", self.path])
+        self.assertEqual(args.output_dir, "plots")
+        args = self.parse_ok(viz_cli.parse_cli_args,
+            ["--output-dir", "plots", self.path])
+        self.assertEqual(args.output_dir, "plots")
+
+    def test_viz_order(self):
+        args = self.parse_ok(viz_cli.parse_cli_args,
+            ["--order", "b; a", self.path])
+        self.assertEqual(args.order, "b; a")
+        self.assert_rejected(viz_cli.parse_cli_args,
+            ["--config-label-order", "b; a", self.path])
+
+    def test_viz_long_only_options(self):
+        args = self.parse_ok(viz_cli.parse_cli_args, [
+            "--label-sep", ",",
+            "--plot-height", 3.5,
+            "--violin-plot-height", 6.5,
+            self.path])
+        self.assertEqual(args.label_sep, ",")
+        self.assertEqual(args.plot_height, 3.5)
+        self.assertEqual(args.violin_plot_height, 6.5)
+        for flag, value in (("-s", ","), ("-p", 3.5), ("-v", 6.5)):
+            with self.subTest(flag = flag):
+                self.assert_rejected(viz_cli.parse_cli_args,
+                    [flag, value, self.path])
+
+    def test_viz_kept_short_options(self):
+        args = self.parse_ok(viz_cli.parse_cli_args, [
+            "-c", "a", "b",
+            "-f", self.path,
+            self.path])
+        self.assertEqual([list(c) for c in args.comparison], [["a", "b"]])
+        self.assertEqual(args.parameter_file, self.path)
+
+    def test_viz_heatmap_counts(self):
+        args = self.parse_ok(viz_cli.parse_cli_args, [self.path])
+        self.assertFalse(args.heatmap_counts)
+        args = self.parse_ok(viz_cli.parse_cli_args,
+            ["--heatmap-counts", self.path])
+        self.assertTrue(args.heatmap_counts)
+
+    def test_sum_cred_interval(self):
+        args = self.parse_ok(sum_cli.parse_cli_args, [self.path])
+        self.assertEqual(args.cred_interval, 95)
+        args = self.parse_ok(sum_cli.parse_cli_args,
+            ["--cred-interval", 90, self.path])
+        self.assertEqual(args.cred_interval, 90)
+        self.assert_rejected(sum_cli.parse_cli_args,
+            ["-c", 90, self.path])
+        self.assert_rejected(sum_cli.parse_cli_args,
+            ["--cred-interval-percent", 90, self.path])
+
+    def test_sum_passes_cred_interval(self):
+        # --cred-interval sets the percent of the credible intervals in the
+        # summary
+        with mock.patch("pycoevolity.ecoevolity.parse_sim_results",
+                return_value = pd.DataFrame({"a": [1]})) as parse, \
+                mock.patch("pandas.DataFrame.to_csv"):
+            run_cli(sum_cli.main, ["-p", 1, "--cred-interval", 90,
+                self.path])
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(parse.call_args.kwargs["interval_percent"], 90)
+
+    def test_vet_step(self):
+        args = self.parse_ok(vet_cli.parse_cli_args, [self.path])
+        self.assertEqual(args.step, 1)
+        args = self.parse_ok(vet_cli.parse_cli_args,
+            ["--step", 3, self.path])
+        self.assertEqual(args.step, 3)
+        self.assert_rejected(vet_cli.parse_cli_args,
+            ["-s", 3, self.path])
+
+    def test_short_options_mean_the_same_thing(self):
+        # The help of each tool pairs each family short option with its one
+        # long option (or does not have the short option)
+        family = {
+            "-e": "--ecoevolity-dir",
+            "-p": "--number-of-procs",
+            "-o": "--output-dir",
+            "-s": "--number-of-sims",
+            "-b": "--burnin",
+        }
+        tools = {
+            "pyco-eco-prep-sims": prep_cli,
+            "pyco-eco-analyze-sims": analyze_cli,
+            "pyco-eco-sum-sims": sum_cli,
+            "pyco-eco-viz-sims": viz_cli,
+            "pyco-eco-vet-prior": vet_cli,
+        }
+        for name, module in tools.items():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    module.parse_cli_args(["--help"])
+            pairs = dict(re.findall(r"^\s+(-[a-zA-Z]),\s+(--[a-z0-9-]+)",
+                out.getvalue(), flags = re.MULTILINE))
+            for short, long in family.items():
+                if short in pairs:
+                    with self.subTest(tool = name, option = short):
+                        self.assertEqual(pairs[short], long)
+
+
+class PriorPlotLabelsTestCase(unittest.TestCase):
+
+    def tearDown(self):
+        matplotlib.pyplot.close("all")
+
+    def test_cdf_y_label(self):
+        fig, ax = matplotlib.pyplot.subplots()
+        pycoevolity.plotting.ax_compare_samples_to_cdf(ax,
+            [0.1, 0.5, 0.2, 0.9, 0.4], scipy.stats.expon(scale = 0.5))
+        self.assertEqual(ax.get_ylabel(), "Cumulative probability")
+
+    def test_nevents_ticks_are_whole_numbers(self):
+        fig, ax = matplotlib.pyplot.subplots()
+        pycoevolity.plotting.ax_compare_nevents_samples_to_cdf(ax,
+            [1, 2, 2, 3, 1, 2], [1, 1, 2, 2, 3, 3, 2], 3)
+        fig.canvas.draw()
+        lower, upper = ax.get_xlim()
+        ticks = [t for t in ax.get_xticks() if lower <= t <= upper]
+        self.assertEqual(ticks, [1.0, 2.0, 3.0])
+
+
+class ViolinGridCutTestCase(unittest.TestCase):
+
+    def test_violins_stay_within_the_data(self):
+        # The violins' densities stop at the smallest and largest values,
+        # so probabilities do not appear to go below 0 or above 1
+        df = pd.DataFrame({
+            "value": [0.05, 0.9, 0.95, 0.99, 0.1, 0.4, 0.5, 0.6],
+            "sim": ["s1"] * 8,
+            "infer": ["i1", "i2"] * 4,
+            "id": ["a", "a", "b", "b", "c", "c", "d", "d"],
+        })
+        grid = pycoevolity.plotting.plot_violin_grid(
+            data = df,
+            value_col = "value",
+            plot_col = "sim",
+            categorical_col = "infer",
+            spaghettify_col = "id",
+        )
+        try:
+            ys = []
+            for ax in grid.axes.flat:
+                for collection in ax.collections:
+                    if isinstance(collection,
+                            matplotlib.collections.PolyCollection):
+                        for path in collection.get_paths():
+                            ys.extend(path.vertices[:, 1])
+            self.assertGreater(len(ys), 0)
+            self.assertGreaterEqual(min(ys), 0.05 - 1e-9)
+            self.assertLessEqual(max(ys), 0.99 + 1e-9)
+        finally:
+            matplotlib.pyplot.close(grid.figure)
+
+    def test_comparison_labels_inside_axes(self):
+        # The labels of the comparison brackets (drawn above the violins)
+        # are inside the plot, not over its title
+        df = pd.DataFrame({
+            "value": [0.05, 0.9, 0.95, 0.99, 0.1, 0.4, 0.5, 0.6,
+                      0.2, 0.3, 0.7, 0.8],
+            "sim": ["s1"] * 12,
+            "infer": ["i1", "i2", "i3"] * 4,
+            "id": ["a"] * 3 + ["b"] * 3 + ["c"] * 3 + ["d"] * 3,
+        })
+        grid = pycoevolity.plotting.plot_violin_grid(
+            data = df,
+            value_col = "value",
+            plot_col = "sim",
+            categorical_col = "infer",
+            spaghettify_col = "id",
+            comparisons = [("i1", "i2"), ("i1", "i3")],
+        )
+        try:
+            fig = grid.figure
+            fig.canvas.draw()
+            renderer = fig.canvas.get_renderer()
+            ax = grid.axes.flat[0]
+            labels = [t for t in ax.texts if "p =" in t.get_text()]
+            self.assertEqual(len(labels), 2)
+            axes_top = ax.get_window_extent(renderer).y1
+            for label in labels:
+                self.assertLessEqual(label.get_window_extent(renderer).y1,
+                    axes_top)
+        finally:
+            matplotlib.pyplot.close(grid.figure)
 
 
 class ViolinGridTitleTestCase(unittest.TestCase):

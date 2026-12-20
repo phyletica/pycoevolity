@@ -259,7 +259,7 @@ def parse_cli_args(argv = None):
         ),
     )
     parser.add_argument(
-        '-s', '--step',
+        '--step',
         action = 'store',
         type = pycoevolity.argparse_utils.arg_is_positive_int,
         default = 1,

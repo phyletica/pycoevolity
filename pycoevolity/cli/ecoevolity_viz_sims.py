@@ -11,7 +11,7 @@ import pycoevolity
 import pycoevolity.cli
 
 
-def parse_config_label_order_arg(arg, sep):
+def parse_order_arg(arg, sep):
     labels = [x.strip() for x in arg.split(sep)]
     return tuple(labels)
 
@@ -50,9 +50,10 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-o', '--config-label-order',
+        '--order',
         action = 'store',
         type = str,
+        dest = 'order',
         metavar = "\'LABEL-1;LABEL-2;...\'",
         help = (
             'An optional list of the labels of the simulations and analyses '
@@ -62,7 +63,7 @@ def parse_cli_args(
             'should be separated by semi-colons (\';\'). '
             'If your labels contain semi-colons, you can specify a '
             'different separator using the '
-            '\'-s\'/\'--label-sep\' argument. '
+            '\'--label-sep\' argument. '
             'If you are not sure, you can check the values in the '
             '\'simulation\' and \'analysis\' columns of the '
             'results-summary.tsv.gz file; your labels should match the labels '
@@ -74,7 +75,7 @@ def parse_cli_args(
             'analysis. '
             'If your labels, or separations between them, include spaces, you '
             'will need to quote the argument; e.g., '
-            '-o \'Independent model; Shared model; Uniform model; DPP model\'.'
+            '--order \'Independent model; Shared model; Uniform model; DPP model\'.'
         ),
     )
     parser.add_argument(
@@ -97,13 +98,13 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-s', '--label-sep',
+        '--label-sep',
         action = 'store',
         type = str,
         default = ';',
         help = (
             'The character used to separate labels in the '
-            '\'-o\'/\'--config-label-order\' argument.'
+            '\'--order\' argument.'
         ),
     )
     parser.add_argument(
@@ -153,7 +154,7 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-p', '--plot-height',
+        '--plot-height',
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         default = 4.5,
         help = (
@@ -163,7 +164,7 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '-v', '--violin-plot-height',
+        '--violin-plot-height',
         type = pycoevolity.argparse_utils.arg_is_positive_float,
         default = 5.0,
         help = (
@@ -235,11 +236,21 @@ def parse_cli_args(
         ),
     )
     parser.add_argument(
-        '--output-dir',
+        '-o', '--output-dir',
         type = pycoevolity.argparse_utils.arg_is_dir_or_new_dir,
         help = (
             'The directory to which to write output files. By default, the '
             'directory of the results summary input file will be used.'
+        ),
+    )
+    parser.add_argument(
+        '--heatmap-counts',
+        action = 'store_true',
+        help = (
+            'Show the number of simulated data sets in each cell of the '
+            'number-of-events heat maps. By default the cells are only '
+            'shaded, because with many comparisons the numbers crowd the '
+            'plots.'
         ),
     )
     parser.add_argument(
@@ -389,9 +400,9 @@ def main(argv = None):
     cred_level = cred_interval_percent / 100.0
 
     ordered_labels = None
-    if args.config_label_order:
-        ordered_labels = parse_config_label_order_arg(
-            args.config_label_order,
+    if args.order:
+        ordered_labels = parse_order_arg(
+            args.order,
             args.label_sep,
         )
         simulation_labels = list(df["simulation"].unique())
@@ -403,7 +414,7 @@ def main(argv = None):
         )
         if unknown_labels:
             sys.stderr.write(
-                "ERROR: These labels given to -o/--config-label-order are "
+                "ERROR: These labels given to --order are "
                 "not the label of a simulation or analysis in the results "
                 "summary: {0}\n"
                 "The simulation labels are: {1}\n"
@@ -413,11 +424,6 @@ def main(argv = None):
                     ", ".join(repr(l) for l in analysis_labels),
                 )
             )
-            if any((os.sep in l) or os.path.isdir(l) for l in unknown_labels):
-                sys.stderr.write(
-                    "To choose the directory of the plots, use "
-                    "--output-dir.\n"
-                )
             sys.exit(1)
     if args.comparison:
         analysis_labels = list(df["analysis"].unique())
@@ -470,7 +476,7 @@ def main(argv = None):
             column_col = "analysis",
             ordered_labels = ordered_labels,
             height = args.plot_height,
-            annotate_counts = False,
+            annotate_counts = args.heatmap_counts,
             include_cbar = True,
             outline_identity = True,
             annotate_stats = True,
@@ -559,7 +565,7 @@ def main(argv = None):
 
     plot_label_template = row_title_template.replace("row_name", "col_name")
     if row_title_template == row_title_template_default:
-        plot_label_template = "True model: {col_name}"
+        plot_label_template = "Simulation: {col_name}"
     for stat_key, plotting_args in violin_plot_stats.items():
         plot_path = plotting_args['plot_path']
         stat_label = plotting_args['label']
