@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 import pycoevolity
+import pycoevolity.cli
 
 
 def parse_config_label_order_arg(arg, sep):
@@ -346,6 +347,7 @@ def parse_parameter_yaml(path):
             ret[key][sub_key] = d[key].get(sub_key, None)
     return ret
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     col_title_template_default = "{col_name}"
     row_title_template_default = "{row_name}"
@@ -416,6 +418,23 @@ def main(argv = None):
                     "To choose the directory of the plots, use "
                     "--output-dir.\n"
                 )
+            sys.exit(1)
+    if args.comparison:
+        analysis_labels = list(df["analysis"].unique())
+        unknown_labels = []
+        for label in (l for pair in args.comparison for l in pair):
+            if (label not in analysis_labels) and (
+                    label not in unknown_labels):
+                unknown_labels.append(label)
+        if unknown_labels:
+            sys.stderr.write(
+                "ERROR: These labels given to -c/--comparison are not the "
+                "label of an analysis in the results summary: {0}\n"
+                "The analysis labels are: {1}\n".format(
+                    ", ".join(repr(l) for l in unknown_labels),
+                    ", ".join(repr(l) for l in analysis_labels),
+                )
+            )
             sys.exit(1)
     plot_dir = os.path.dirname(args.results_summary_path)
     if args.output_dir:

@@ -6,6 +6,7 @@ import argparse
 import pandas as pd
 
 import pycoevolity
+import pycoevolity.cli
 
 
 def parse_cli_args(argv = None):
@@ -83,6 +84,7 @@ def parse_cli_args(argv = None):
     args = parser.parse_args(argv)
     return args
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     args = parse_cli_args(argv)
     df = pycoevolity.ecoevolity.parse_sim_results(

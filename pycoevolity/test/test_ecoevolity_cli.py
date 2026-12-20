@@ -131,6 +131,31 @@ def run_cli(main, argv):
             signal.signal(s, h)
     return out.getvalue(), err.getvalue()
 
+def run_cli_error(main, argv):
+    """
+    Run a CLI `main` that should report an error: check that it exits with
+    status 1 after writing an "ERROR:" message (and no traceback) to stderr,
+    and return the message (stderr).
+    """
+    handlers = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            main([str(a) for a in argv])
+    except SystemExit as e:
+        if e.code != 1:
+            raise AssertionError(f"exit status {e.code!r}, not 1")
+        msg = err.getvalue()
+        if "ERROR:" not in msg:
+            raise AssertionError(f"no ERROR: message in stderr: {msg!r}")
+        if "Traceback" in msg:
+            raise AssertionError(f"traceback in stderr: {msg!r}")
+        return msg
+    finally:
+        for s, h in handlers.items():
+            signal.signal(s, h)
+    raise AssertionError("the tool did not exit with an error")
+
 def read_table(path, skip_rows = 0):
     """Read a (possibly gzipped) tab-delimited file as a list of dicts."""
     opener = gzip.open if path.endswith(".gz") else open
@@ -610,6 +635,25 @@ class SimStudyTestCase(StudyTestCase):
         self.assertIn("'Hyper-exp'", msg.split("The analysis labels are:")[1])
         self.assertIn("--output-dir", msg)
 
+    def test_viz_unknown_comparison_label_is_an_error(self):
+        # A label given to -c that is not an analysis label (here, a
+        # simulation label and a misspelled analysis label) is an error that
+        # names them and lists the analysis labels; no plots are written
+        plot_dir = os.path.join(self.base, "plots-unknown-comparison")
+        msg = run_cli_error(viz_cli.main, [
+            "--output-dir", plot_dir,
+            "--plot-ext", "png",
+            "-c", "Exp", "Hyper sim",
+            "-c", "Exp", "Hyper exp",
+            self.summary_path,
+        ])
+        self.assertIn("-c/--comparison", msg)
+        self.assertIn("'Hyper sim', 'Hyper exp'", msg)
+        analysis_part = msg.split("The analysis labels are:")[1]
+        self.assertIn("'Exp'", analysis_part)
+        self.assertIn("'Hyper-exp'", analysis_part)
+        self.assertFalse(os.path.exists(plot_dir) and os.listdir(plot_dir))
+
     def test_viz_order_of_analyses_only(self):
         # Listing only analysis labels orders the columns and keeps the
         # simulations (rows) in their default order
@@ -658,6 +702,79 @@ class SimStudyTestCase(StudyTestCase):
         self.assertNotIn("config-label-file", help_text)
         self.assertNotIn("simulation_config", help_text)
         self.assertNotIn("inference_config", help_text)
+
+
+@requires_ecoevolity
+class ReportedPathsTestCase(StudyTestCase):
+    """
+    The tools report paths as they were given (relative paths stay
+    relative), and the ecoevolity programs as given with -e, or as found on
+    the PATH.
+    """
+
+    def setUp(self):
+        self.temp_fs, self.base = self.make_study()
+        self.addCleanup(self.remove_study, self.temp_fs)
+        cwd = os.getcwd()
+        os.chdir(self.base)
+        self.addCleanup(os.chdir, cwd)
+        write_study("study.yml", SIMULATIONS, ANALYSES)
+
+    def test_relative_paths(self):
+        prep_out, _ = run_cli(prep_cli.main, ["-e", ECOEVOLITY_DIR,
+            "-s", NUM_SIMS, "-p", 2, "--seed", SEED, "-o", "out",
+            "study.yml"])
+        self.assertIn(f"Using ecoevolity programs in '{ECOEVOLITY_DIR}'\n",
+            prep_out)
+        self.assertIn("Simulation data written to 'out/simulation-data.json'\n",
+            prep_out)
+        self.assertIn("Simulation files output in 'out/simulation-files'\n",
+            prep_out)
+
+        analyze_out, _ = run_cli(analyze_cli.main, ["-e", ECOEVOLITY_DIR,
+            "-p", 4, "out/simulation-data.json"])
+        self.assertIn("Analysis data written to 'out/simulation-data.json'\n",
+            analyze_out)
+        self.assertIn("Analysis files output in 'out/simulation-files'\n",
+            analyze_out)
+
+        append_out, _ = run_cli(prep_cli.main, ["-e", ECOEVOLITY_DIR,
+            "-s", 1, "-p", 1, "--seed", SEED + 1,
+            "--append-to", "out/simulation-data.json"])
+        self.assertIn("Simulation data written to 'out/simulation-data.json'\n",
+            append_out)
+        self.assertIn("Simulation files output in 'out/simulation-files'\n",
+            append_out)
+        self.assertNotIn(self.base, prep_out + analyze_out + append_out)
+
+    def test_default_output_dir(self):
+        # Without -o, the study is written to the current directory
+        prep_out, _ = run_cli(prep_cli.main, ["-e", ECOEVOLITY_DIR,
+            "-s", NUM_SIMS, "-p", 2, "--seed", SEED, "study.yml"])
+        self.assertIn("Simulation data written to 'simulation-data.json'\n",
+            prep_out)
+        self.assertIn("Simulation files output in 'simulation-files'\n",
+            prep_out)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.base, "simulation-data.json")))
+
+    def test_existing_study_error_names_given_path(self):
+        run_cli(prep_cli.main, ["-e", ECOEVOLITY_DIR, "-s", NUM_SIMS,
+            "-p", 2, "--seed", SEED, "-o", "out", "study.yml"])
+        msg = run_cli_error(prep_cli.main, ["-e", ECOEVOLITY_DIR,
+            "-s", NUM_SIMS, "-p", 2, "--seed", SEED, "-o", "out",
+            "study.yml"])
+        self.assertIn("'out/simulation-data.json'", msg)
+        self.assertNotIn(self.base, msg)
+
+    def test_programs_on_path(self):
+        path = os.pathsep.join([ECOEVOLITY_DIR, os.environ.get("PATH", "")])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            prep_out, _ = run_cli(prep_cli.main, ["-s", NUM_SIMS, "-p", 2,
+                "--seed", SEED, "-o", "out", "study.yml"])
+        self.assertIn("Using the ecoevolity programs found on your PATH\n",
+            prep_out)
+        self.assertNotIn(ECOEVOLITY_DIR, prep_out)
 
 
 @requires_ecoevolity
@@ -755,8 +872,9 @@ class AppendSimulationsTestCase(StudyTestCase):
         with open(self.json_path) as f:
             before = f.read()
         files = set(os.listdir(os.path.join(self.out_dir, "simulation-files")))
-        with self.assertRaises(errors.PycoevolityError):
-            self.append(SEED)
+        msg = run_cli_error(prep_cli.main, ["-e", ECOEVOLITY_DIR, "-s", 2,
+            "-p", 1, "--seed", SEED, "--append-to", self.json_path])
+        self.assertIn(f"Seed {SEED} was already used", msg)
         with open(self.json_path) as f:
             self.assertEqual(f.read(), before)
         self.assertEqual(
@@ -1644,9 +1762,7 @@ class BurninTooLargeTestCase(StudyTestCase):
             analyses = (analysis_entry("exp", "exp.yml"),),
             burnin = 150)
         self.analyze(self.json_path)
-        with self.assertRaises(errors.SimulationStudyError) as cm:
-            run_cli(sum_cli.main, ["-p", 2, self.json_path])
-        msg = str(cm.exception)
+        msg = run_cli_error(sum_cli.main, ["-p", 2, self.json_path])
         self.assertRegex(msg, r"(?<![\d.])150(?![\d.])")
         self.assertRegex(msg, r"(?<![\d.])" + str(ROWS_PER_LOG) + r"(?![\d.])")
         # How to fix it: the burn-in (now set in the study file, so the
@@ -1730,10 +1846,11 @@ class SimcoevolityOptionsTestCase(StudyTestCase):
 
     def test_missing_column_needs_relax_missing_sites(self):
         # missing.yml's comparison 1 has a column with no data
-        with self.assertRaises(errors.PycoevolityError):
+        with self.assertRaises(SystemExit) as cm:
             self.prep(self.base,
                 simulations = (sim_entry("s", "missing.yml"),),
                 analyses = (analysis_entry("exp", "exp.yml"),))
+        self.assertEqual(cm.exception.code, 1)
         self.assertFalse(os.path.exists(self.json_path))
         if os.path.isdir(self.sim_files_dir):
             self.assertEqual(os.listdir(self.sim_files_dir), [])
@@ -1822,8 +1939,9 @@ class VetPriorRelaxTestCase(StudyTestCase):
 
     def test_missing_column_needs_relax_missing_sites(self):
         # ecoevolity reads the data even when ignoring them
-        with self.assertRaises(errors.PycoevolityError):
+        with self.assertRaises(SystemExit) as cm:
             self.vet()
+        self.assertEqual(cm.exception.code, 1)
         self.vet("--relax-missing-sites")
         self.assertTrue(os.path.isfile(os.path.join(self.out_dir,
             "missing-prior-cmf-comparison-nevents.png")))
@@ -2148,11 +2266,8 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
                 self.same_config_study(b_data)
                 with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
                         return_value = {}) as prep:
-                    with self.assertRaises(errors.StudyFileError) as cm:
-                        run_cli(prep_cli.main, ["-e", self.eco_dir,
-                            "--seed", 5, "-o", self.out_dir,
-                            self.study_path])
-                msg = str(cm.exception)
+                    msg = run_cli_error(prep_cli.main, ["-e", self.eco_dir,
+                        "--seed", 5, "-o", self.out_dir, self.study_path])
                 self.assertIn(self.study_path, msg)
                 self.assertIn("exp-one", msg)
                 self.assertIn("exp-two", msg)
@@ -2403,11 +2518,9 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
                     yaml.safe_dump(study, f, sort_keys = False)
                 with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
                         return_value = {}) as prep:
-                    with self.assertRaises(errors.StudyFileError) as cm:
-                        run_cli(prep_cli.main, ["-e", self.eco_dir,
-                            "--seed", 5, "-o", self.out_dir,
-                            self.study_path])
-                self.assertIn(self.study_path, str(cm.exception))
+                    msg = run_cli_error(prep_cli.main, ["-e", self.eco_dir,
+                        "--seed", 5, "-o", self.out_dir, self.study_path])
+                self.assertIn(self.study_path, msg)
                 self.assertEqual(prep.call_count, 0)
                 self.assertFalse(os.path.exists(self.json_path))
                 files_after = sorted(
@@ -2599,11 +2712,7 @@ class OldFormatTestCase(unittest.TestCase):
         self.write_json(d)
 
     def assert_rejected(self, main, argv):
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            with self.assertRaises(errors.SimulationStudyError) as cm:
-                main([str(a) for a in argv])
-        msg = str(cm.exception)
+        msg = run_cli_error(main, argv)
         self.assertIn(self.json_path, msg)
         self.assertIn("pyco-eco-prep-sims", msg)
         with open(self.json_path, "rb") as f:

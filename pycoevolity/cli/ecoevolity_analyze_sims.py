@@ -6,6 +6,7 @@ import argparse
 import signal
 
 import pycoevolity
+import pycoevolity.cli
 
 
 def parse_cli_args(argv = None):
@@ -77,6 +78,7 @@ def parse_cli_args(argv = None):
 def _raise_system_exit(signum, frame):
     raise SystemExit(128 + signum)
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     args = parse_cli_args(argv)
 
@@ -87,7 +89,7 @@ def main(argv = None):
     )
 
     sys.stdout.write(
-        f"Using ecoevolity programs found in '{eco_exe_dir}'\n"
+        pycoevolity.ecoevolity.ecoevolity_dir_message(args.ecoevolity_dir)
     )
 
     json_path = os.path.abspath(args.json_path)
@@ -98,6 +100,9 @@ def main(argv = None):
     rel_sim_files_dir = results["simulation_files_dir"]
     abs_sim_files_dir = os.path.abspath(
         os.path.join(json_dir, rel_sim_files_dir))
+    # The paths reported to the user, relative to the JSON path as given
+    given_sim_files_dir = os.path.normpath(
+        os.path.join(os.path.dirname(args.json_path), rel_sim_files_dir))
 
     # The chains of variable_sites_only analyses are run with
     # --relax-constant-sites
@@ -152,8 +157,8 @@ def main(argv = None):
         pycoevolity.fileio.write_json(results, json_path, indent = 4)
         sys.stdout.write(
             "All ecoevolity analyses are complete.\n"
-            f"Analysis data written to '{json_path}'\n"
-            f"Analysis files output in '{abs_sim_files_dir}'\n"
+            f"Analysis data written to '{args.json_path}'\n"
+            f"Analysis files output in '{given_sim_files_dir}'\n"
         )
 
 if __name__ == "__main__":

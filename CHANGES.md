@@ -81,7 +81,15 @@ Changes
         mixing (PSRF and ESS) and styling plots. A label given to
         `-o`/`--config-label-order` that is not a simulation or analysis
         label is an error that lists the labels; if only analyses (or only
-        simulations) are listed, the others keep their default order.
+        simulations) are listed, the others keep their default order. So is
+        a label given to `-c`/`--comparison` that is not an analysis label.
+    -   These tools report errors the user can fix (e.g., an invalid study
+        file, a reused seed, or an existing simulation-data file) as an
+        `ERROR:` message, and exit with status 1, instead of showing a
+        traceback.
+    -   These tools report the paths they write as they were given (relative
+        paths stay relative), and the ecoevolity programs they use as the
+        directory given with `-e/--ecoevolity-dir` or as found on the PATH.
     -   `pyco-eco-vet-prior`: samples from the prior with ecoevolity and plots
         the samples against the expected prior distributions (CDF, Q-Q, and
         number-of-events plots) to check prior sampling. Priors it cannot

@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 import pycoevolity
+import pycoevolity.cli
 import pycoevolity.ecoevolity_config as eco_config
 from pycoevolity import errors
 from .ecoevolity_viz_sims import write_existing_path_warning
@@ -418,6 +419,7 @@ def check_for_existing_outputs(output_prefix, file_ext):
         sys.stderr.write(msg)
         sys.exit(1)
 
+@pycoevolity.cli.reports_errors
 def main(argv = None):
     args = parse_cli_args(argv)
 
@@ -445,7 +447,7 @@ def main(argv = None):
     )
 
     sys.stdout.write(
-        f"Using ecoevolity programs found in '{eco_exe_dir}'\n"
+        pycoevolity.ecoevolity.ecoevolity_dir_message(args.ecoevolity_dir)
     )
 
     rng = random.Random()
