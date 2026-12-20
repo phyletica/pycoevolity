@@ -44,11 +44,12 @@ The tutorials (`tutorials/*.qmd`) run their code with the bash kernel
 (`jupyter: bash`), including ecoevolity analyses, so ecoevolity's programs
 must be on your `PATH` when a tutorial is run. If you built them with
 `../dev-env/install_ecoevolity.sh`, add them with
-`export PATH="$(cd ../dev-env/bin && pwd):$PATH"`. The site uses Quarto's `freeze: auto` option:
+`export PATH="$(cd ../dev-env/bin && pwd):$PATH"`.
+The site uses Quarto's `freeze: auto` option:
 a tutorial's code is run only when its source changes, and the results are
-stored in `_freeze/`, **which is committed**, so other renders (and
-publishing) reuse them without running ecoevolity. To rerun a tutorial
-(e.g., after the tools change), render it explicitly:
+stored in `_freeze/`, **which is committed**, so other renders (and publishing)
+reuse them without running ecoevolity. To rerun a tutorial (e.g., after the
+tools change), render it explicitly:
 
     quarto render tutorials/simulation-study.qmd
 
