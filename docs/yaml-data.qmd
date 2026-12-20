@@ -1,0 +1,305 @@
+---
+title: "Converting data to YAML"
+description: "How to convert NEXUS alignments to ecoevolity's YAML data format with nex2yml."
+---
+
+Ecoevolity reads data from NEXUS alignments or from YAML files of
+*allele-count patterns*. Pycoevolity's data tools
+([`loci2nex`](reference/loci2nex.qmd),
+[`fastas2nex`](reference/fastas2nex.qmd), and
+[`msb2nex`](reference/msb2nex.qmd)) write NEXUS alignments. To get YAML data
+files, convert their NEXUS output with `nex2yml`, a program that comes with
+ecoevolity. This page shows how, and which settings you need to get right.
+
+## Should you convert?
+
+You don't have to. Ecoevolity and pycoevolity's `pyco-eco-*` tools read NEXUS
+alignments directly. A YAML data file holds only the counts of each allele
+pattern, so it is smaller and faster to read than an alignment, but it
+loses information:
+
+- **Loci.** A YAML file has no charsets, so it does not record which sites
+  belong to which locus. Keep the NEXUS alignment if you want to simulate
+  linked loci with simcoevolity's `--charsets` option, or use the
+  `one_snp_per_locus` data treatment of a [study file](study-file.qmd).
+- **Choices made during conversion.** Whether the sequences are haploid or
+  diploid, and whether the allele-count patterns are folded, are fixed in
+  the YAML file (see [Settings that matter](#settings-that-matter)). With
+  an alignment, these are settings of each analysis.
+
+The format is described in ecoevolity's documentation of
+[biallelic character data](https://phyletica.org/ecoevolity/ecoevolity/biallelic-character-data.html).
+
+## The steps
+
+1.  Write a NEXUS alignment for each comparison (a population or pair of
+    populations) with [`loci2nex`](reference/loci2nex.qmd),
+    [`fastas2nex`](reference/fastas2nex.qmd), or
+    [`msb2nex`](reference/msb2nex.qmd).
+2.  Write a configuration file that lists the alignments and says how to
+    read them (see the example below). `nex2yml` takes the settings it needs
+    from an ecoevolity configuration file, so you can also give it the
+    configuration file you will analyze the data with.
+3.  Run `nex2yml` on the configuration file. For each alignment, it writes
+    a YAML file next to it, named after the alignment with `.yml` added
+    (`pair.nex` becomes `pair.nex.yml`).
+4.  In the configuration file you analyze the data with, give the paths of
+    the YAML files instead of the alignments.
+
+## Example: a pair of populations
+
+This alignment, `pair.nex`, has four haploid sequences from each of two
+populations, `island1` and `island2`:
+
+```
+#NEXUS
+BEGIN TAXA;
+    DIMENSIONS NTAX=8;
+    TAXLABELS
+        island1_a
+        island1_b
+        island1_c
+        island1_d
+        island2_e
+        island2_f
+        island2_g
+        island2_h
+    ;
+END;
+BEGIN CHARACTERS;
+    DIMENSIONS NCHAR=6;
+    FORMAT DATATYPE=DNA MISSING=? GAP=-;
+    MATRIX
+        island1_a  AAACGG
+        island1_b  AAGCGG
+        island1_c  AAGTGG
+        island1_d  AAGTGG
+        island2_e  AGGCGG
+        island2_f  AGGCGG
+        island2_g  AGGCGG
+        island2_h  AGGCTG
+    ;
+END;
+```
+
+This configuration file, `pair-config.yml`, lists the alignment and gives
+the settings that `nex2yml` needs:
+
+```yaml
+comparisons:
+- comparison:
+    path: pair.nex
+    genotypes_are_diploid: false
+    constant_sites_removed: false
+    population_name_delimiter: " "
+    population_name_is_prefix: true
+```
+
+Running
+
+```bash
+nex2yml pair-config.yml
+```
+
+writes `pair.nex.yml`:
+
+```yaml
+---
+markers_are_dominant: false
+population_labels:
+    - island1
+    - island2
+allele_count_patterns:
+    - [[0,4], [0,4]]
+    - [[0,4], [4,4]]
+    - [[1,4], [0,4]]
+    - [[2,4], [0,4]]
+    - [[0,4], [1,4]]
+pattern_weights:
+    - 2
+    - 1
+    - 1
+    - 1
+    - 1
+```
+
+Each allele-count pattern gives, for each population, the number of copies
+of one allele and the number of gene copies sampled at a site, and the
+pattern weights give the number of sites with each pattern. The first and
+last sites of the alignment are constant (`[[0,4], [0,4]]`, weight 2). The
+third site (`A`, `G`, `G`, `G` in `island1` and `G` in all of `island2`) has
+been *folded*: it is counted by its less common allele (see
+[Folding](#folding)).
+
+## Settings that matter
+
+`nex2yml` uses ecoevolity's defaults for any setting you leave out, and
+several of the defaults are wrong for the alignments that pycoevolity's
+tools write. Give every setting in the example above.
+
+### Population labels
+
+Ecoevolity finds the population of each sequence from its label: the part
+before (`population_name_is_prefix: true`) or after
+(`population_name_is_prefix: false`) a delimiter. The delimiter is a single
+character; the default is a space, with the population name as a prefix.
+
+The NEXUS format reads an underscore in an unquoted label as a space, so
+the label `island1_a` above is read as `island1 a`, and the delimiter must
+be `" "`, not `"_"`. Pycoevolity's tools write labels without quotes. Also,
+a hyphen in an unquoted label is an error when ecoevolity reads the
+alignment, so avoid hyphens in sequence labels (you can rename sequences
+with the `--label-change-map` option of `loci2nex` and `fastas2nex`).
+
+### Haploid or diploid
+
+`genotypes_are_diploid` says whether each sequence is a diploid genotype
+(an ambiguity code such as `R` is a heterozygote) or a single gene copy. The
+default is `true`.
+
+If your sequences are haploid (for example, phased alleles or
+mitochondrial sequences) and you leave out `genotypes_are_diploid: false`,
+`nex2yml` gives **no error**: it counts each sequence as two gene copies,
+which doubles every allele count. With `genotypes_are_diploid: true`, the
+example above gives:
+
+```yaml
+allele_count_patterns:
+    - [[0,8], [0,8]]
+    - [[0,8], [8,8]]
+    - [[2,8], [0,8]]
+    - [[4,8], [0,8]]
+```
+
+In the other direction, if a haploid alignment contains ambiguity codes,
+`nex2yml` stops with the error "Polymorphic characters are not allowed for
+haploid data". Decide what the codes mean before you change anything. If
+they are heterozygous sites, the sequences are diploid genotypes: set
+`genotypes_are_diploid: true`. If they record uncertainty in haploid
+sequences, they have to become missing data; the
+`--recode-ambig-states-as-missing` option of `msb2nex` does this, but it
+changes the data, so use it only when you know the sequences are haploid.
+
+In an ecoevolity configuration file, `genotypes_are_diploid: true` also
+needs `ploidy: 2`. With `ploidy: 1`, ecoevolity stops with the error
+"Genotypes cannot be diploid when ploidy is not 2", but `nex2yml` reports
+only "No data". If `nex2yml` gives that error for a file that does list
+your alignments, run `ecoevolity --dry-run` on the file to see the real
+error.
+
+### Constant sites
+
+The default of `constant_sites_removed` is `true`. Pycoevolity's tools keep
+constant sites, so with the default, `nex2yml` stops with an error saying
+that constant sites were found though `constant_sites_removed = true`.
+
+`nex2yml`'s `--relax-constant-sites` option turns this error into a warning,
+but it then **removes the constant sites** from the YAML file. The constant
+sites carry information about population sizes and divergence times, so set
+`constant_sites_removed: false` instead.
+
+The same applies when you analyze the YAML file: the analysis's
+configuration file also needs `constant_sites_removed: false`, or
+ecoevolity stops with the same error.
+
+### Folding
+
+`nex2yml` folds the allele-count patterns if the frequency of the "1"
+allele, `freq_1`, is fixed at 0.5, which is ecoevolity's default. Folding
+counts each site by the allele that is less common across all the
+populations, so the patterns no longer say
+which allele was which. In the example, the third site is written as
+`[[1,4], [0,4]]`, counting the single `A`.
+
+If you plan to estimate `freq_1`, which ecoevolity's documentation
+recommends only for characters that are truly biallelic (not nucleotides),
+convert the data with `freq_1` estimated, so that the patterns are not
+folded:
+
+```yaml
+comparisons:
+- comparison:
+    path: pair.nex
+    genotypes_are_diploid: false
+    constant_sites_removed: false
+    population_name_delimiter: " "
+    population_name_is_prefix: true
+    parameters:
+        freq_1:
+            value: 0.5
+            estimate: true
+            prior:
+                beta_distribution:
+                    alpha: 2.0
+                    beta: 2.0
+```
+
+The third site is then written as `[[3,4], [4,4]]`, counting the `G`s.
+A folded file cannot be unfolded, and ecoevolity does not warn you if you
+analyze a folded file with `freq_1` estimated, so convert the data with the
+same `freq_1` settings you will analyze them with.
+
+### Triallelic and missing sites
+
+`nex2yml` stops with an error if a site has more than two nucleotides. You
+can remove these sites when you make the alignment (the
+`--remove-triallelic-sites` option of the `*2nex` tools), or let `nex2yml`
+recode them as biallelic with its `--relax-triallelic-sites` option (see
+`nex2yml --help`).
+
+`nex2yml` also stops with an error if a site has no data in any population
+(for example, a column with only gaps and missing data, which can happen
+after you remove sequences with `--sample-to-delete`). These sites carry
+no information, and its `--relax-missing-sites` option ignores
+them.
+
+## Many comparisons
+
+A configuration file can list many comparisons, and `nex2yml` converts all
+of their alignments. `msb2nex` writes such a configuration file to standard
+output (here, `-o .` writes the alignments to the current directory, next
+to the configuration file):
+
+```bash
+msb2nex -o . msbayes.cfg > config.yml
+nex2yml config.yml
+```
+
+The configuration file keeps constant sites, and treats the sequences as
+haploid (`ploidy: 1` and `genotypes_are_diploid: false` under
+`global_comparison_settings`). An msBayes configuration file does not say
+whether its sequences are phased haplotypes or diploid genotypes, so check
+this before you convert. If the alignments contain ambiguity codes,
+`nex2yml` stops with the haploid-data error, and you need to decide what
+the codes mean (see [Haploid or diploid](#haploid-or-diploid)): for diploid
+genotypes, change the configuration file to `ploidy: 2` and
+`genotypes_are_diploid: true`; for haploid sequences, run `msb2nex` again
+with `--recode-ambig-states-as-missing`.
+
+## More than two populations
+
+In ecoevolity, each comparison has one or two populations, and `nex2yml`
+stops with an error if the alignment of a comparison has more. For the
+phylogenetic models of
+[phycoeval](https://phyletica.org/ecoevolity/phycoeval/index.html), which
+is also part of ecoevolity, an alignment can have any number of populations
+(two or more). `nex2yml` reads phycoeval configuration files too; the data
+settings go under `data`, and `freq_1` under `mutation_parameters` (see
+phycoeval's
+[configuration file documentation](https://phyletica.org/ecoevolity/phycoeval/yaml-config.html)):
+
+```yaml
+data:
+    ploidy: 2
+    constant_sites_removed: false
+    alignment:
+        path: trio.nex
+        genotypes_are_diploid: false
+        markers_are_dominant: false
+        population_name_delimiter: " "
+        population_name_is_prefix: true
+```
+
+A phycoeval configuration file has a single alignment, and an alignment
+with only one population is an error. For an alignment of one population,
+use an ecoevolity configuration file.

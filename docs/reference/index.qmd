@@ -32,6 +32,9 @@ study.
 
 ## Preparing data
 
+To convert the NEXUS alignments these tools write to ecoevolity's YAML
+data format, see [Converting data to YAML](../yaml-data.qmd).
+
 | Tool | Purpose |
 |------|---------|
 | [`loci2nex`](loci2nex.qmd), [`loci2phy`](loci2phy.qmd) | Convert an ipyrad loci file to a NEXUS or PHYLIP alignment. |
