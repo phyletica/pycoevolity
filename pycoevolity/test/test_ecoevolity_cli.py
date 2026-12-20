@@ -19,16 +19,21 @@ test/data/ecoevolity/study:
 -   a config (missing.yml) like nexus.yml, but with a column with no data in
     comparison 1 (data/missing/comp1.nex), which needs
     --relax-missing-sites;
--   a copy of exp.yml with its comparisons in the order 3, 1, 2
-    (exp-reordered.yml).
+-   a copy of exp.yml with its comparisons in the order 3, 1, 2 and another
+    mean of the event-time prior (exp-reordered.yml; another model, so that
+    analyses of exp.yml and exp-reordered.yml are not identical).
+
+The tests copy the configs and data into a temporary directory and write a
+study file (study.yml) next to them, whose configs are 'configs/<name>.yml'
+(see `write_study`).
 
 Some tests of pyco-eco-prep-sims's options mock
 `pycoevolity.ecoevolity.prepare_simulations` and run no programs.
 
 Tests that run ecoevolity's programs are skipped if they are not found (see
 test/support/ecoevolity_utils.py). Expected values are read directly from
-the files the programs write (true values and state logs), not computed with
-pycoevolity.
+the files the programs write (true values and state logs) and from the
+study files the tests write, not computed with pycoevolity.
 """
 
 import os
@@ -71,8 +76,6 @@ from pycoevolity.test.support.ecoevolity_utils import (
 _LOG = logging.getLogger(__name__)
 
 STUDY_DIR = package_paths.data_path(os.path.join("ecoevolity", "study"))
-SIM_CONFIG = "hyper-exp.yml"
-INFER_CONFIGS = ("hyper-exp.yml", "exp.yml")
 COMP_LABELS = ("c1sp1", "c2sp1", "c3sp1")
 # The population labels of the study's comparisons, read by hand from the
 # data files
@@ -98,20 +101,9 @@ DEFAULT_SIMCO_OPTIONS = {
     "relax_triallelic_sites": False,
 }
 
-# simcoevolity option (JSON key) -> prepare_simulations keyword argument
-SIMCO_KWARGS = {
-    "singleton_sample_probability": "singleton_sample_prob",
-    "locus_size": "locus_size",
-    "max_one_variable_site_per_locus": "max_one_variable_site_per_locus",
-    "charsets": "charsets",
-    "nexus": "output_nexus",
-    "relax_constant_sites": "relax_constant_sites",
-    "relax_missing_sites": "relax_missing_sites",
-    "relax_triallelic_sites": "relax_triallelic_sites",
-}
-
-# The simcoevolity options of pyco-eco-prep-sims, with example arguments
-SIMCO_OPTION_ARGS = {
+# The simcoevolity options that pyco-eco-prep-sims had before the study
+# file, with example arguments; they are no longer options of the tool
+REMOVED_SIMCO_OPTION_ARGS = {
     "--singleton-sample-probability": ["0.5"],
     "--locus-size": ["10"],
     "--max-one-variable-site-per-locus": [],
@@ -146,22 +138,141 @@ def read_table(path, skip_rows = 0):
     return rows[skip_rows:]
 
 def chain_paths(sim_data):
-    """All (sim config, true values path, inference config, seed, chain)."""
-    for sim_config, sims in sim_data["simulations"].items():
+    """All (simulation name, true values path, analysis name, seed, chain)."""
+    for sim_name, sims in sim_data["simulations"].items():
         for true_path, rep in sims.items():
-            for infer_config, analysis in rep["analyses"].items():
+            for analysis_name, analysis in rep["analyses"].items():
                 for seed, chain in analysis["chains"].items():
-                    yield sim_config, true_path, infer_config, seed, chain
+                    yield sim_name, true_path, analysis_name, seed, chain
 
 
-def hand_made_simulations(sim_config, infer_configs = ("../configs/exp.yml",),
-        variable_sites_key = "variable_sites",
+# Study files
+
+def sim_entry(name, config, label = None, **options):
+    """A simulation of a study file (config: a file in configs/)."""
+    entry = {"name": name, "config": f"configs/{config}"}
+    if label is not None:
+        entry["label"] = label
+    if options:
+        entry["simcoevolity_options"] = options
+    return entry
+
+def analysis_entry(name, config, label = None, data = None):
+    """An analysis of a study file (config: a file in configs/)."""
+    entry = {"name": name, "config": f"configs/{config}"}
+    if label is not None:
+        entry["label"] = label
+    if data is not None:
+        entry["data"] = data
+    return entry
+
+def write_study(path, simulations, analyses, number_of_chains = NUM_CHAINS,
+        burnin = BURNIN):
+    study = {
+        "simulations": list(simulations),
+        "analyses": list(analyses),
+        "number_of_chains": number_of_chains,
+        "burnin": burnin,
+    }
+    with open(path, "w") as f:
+        yaml.safe_dump(study, f, sort_keys = False)
+    return path
+
+def expected_study(simulations, analyses, number_of_chains = NUM_CHAINS,
+        burnin = BURNIN, config_dir = "../configs"):
+    """
+    The "study" entry of the simulation-data file for a study file written
+    by `write_study`: defaults filled in, and configs relative to the JSON
+    file's directory (`config_dir`).
+    """
+    def config(entry):
+        return f"{config_dir}/{os.path.basename(entry['config'])}"
+    sims = []
+    for e in simulations:
+        options = dict(DEFAULT_SIMCO_OPTIONS)
+        options.update(e.get("simcoevolity_options", {}))
+        sims.append({
+            "name": e["name"],
+            "label": e.get("label", e["name"]),
+            "config": config(e),
+            "simcoevolity_options": options,
+        })
+    return {
+        "simulations": sims,
+        "analyses": [{
+                "name": e["name"],
+                "label": e.get("label", e["name"]),
+                "config": config(e),
+                "data": e.get("data", "as_simulated"),
+            } for e in analyses],
+        "number_of_chains": number_of_chains,
+        "burnin": burnin,
+    }
+
+
+SIMULATIONS = (sim_entry("hyper", "hyper-exp.yml", label = "Hyper sim"),)
+ANALYSES = (
+    analysis_entry("hyper", "hyper-exp.yml", label = "Hyper-exp"),
+    analysis_entry("exp", "exp.yml", label = "Exp"),
+)
+ANALYSIS_LABELS = {"hyper": "Hyper-exp", "exp": "Exp"}
+
+
+# Hand-made simulation-data files
+
+def hand_made_simulations(sim_name = "sim", analysis_names = ("exp",),
         variable_sites = (None, None)):
     """
     The "simulations" of a hand-made simulation-data file: two replicates of
-    `sim_config`, each analyzed (with two chains, not run) with each of
-    `infer_configs`. Each replicate has `variable_sites_key` set to the
-    corresponding value of `variable_sites`.
+    simulation `sim_name`, each analyzed (with two chains, not run) by each
+    of `analysis_names`. Every analysis of replicate i has "variable_sites"
+    set to `variable_sites[i]`.
+    """
+    reps = {}
+    for i, vs in enumerate(variable_sites):
+        tv = f"simulation-files/seed-5-simcoevolity-sim-{i}-true-values.txt.gz"
+        analyses = {}
+        for j, name in enumerate(analysis_names):
+            analyses[name] = {
+                "replicate_inference_config":
+                    f"simulation-files/seed-5-simcoevolity-sim-{i}-config-{name}.yml",
+                "variable_sites": vs,
+                "chains": {
+                    str(100 * i + 10 * j + k): {
+                        "run_time": None,
+                        "state_log_path": None,
+                    } for k in (1, 2)},
+                "sumcoevolity": {
+                    "seed": 1000 + i,
+                    "nevents_summary_path": None,
+                    "model_summary_path": None,
+                },
+            }
+        reps[tv] = {"analyses": analyses}
+    return {sim_name: reps}
+
+def new_format_simulations(sim_name, analysis_names = ("exp",)):
+    return hand_made_simulations(sim_name, analysis_names = analysis_names,
+        variable_sites = (
+            [
+                {"population_labels": ["c1sp1", "c1sp2"],
+                 "number_of_variable_sites": 76},
+                {"population_labels": ["c2sp1", "c2sp2"],
+                 "number_of_variable_sites": 77},
+                {"population_labels": ["c3sp1", "c3sp2"],
+                 "number_of_variable_sites": 82},
+            ],
+            None,
+        ))
+
+def old_format_simulations(sim_config, infer_configs,
+        variable_sites_key = "variable_sites",
+        variable_sites = (None, None)):
+    """
+    The "simulations" as written before the study file: keyed by config
+    paths, with the variable sites of each data set (`variable_sites_key`:
+    "variable_sites", or "numbers_of_variable_sites" as written before the
+    counts were recorded with labels).
     """
     reps = {}
     for i, vs in enumerate(variable_sites):
@@ -185,25 +296,6 @@ def hand_made_simulations(sim_config, infer_configs = ("../configs/exp.yml",),
             }
         reps[tv] = {"analyses": analyses, variable_sites_key: vs}
     return {sim_config: reps}
-
-def new_format_simulations(sim_config):
-    return hand_made_simulations(sim_config, variable_sites = (
-        [
-            {"population_labels": ["c1sp1", "c1sp2"],
-             "number_of_variable_sites": 76},
-            {"population_labels": ["c2sp1", "c2sp2"],
-             "number_of_variable_sites": 77},
-            {"population_labels": ["c3sp1", "c3sp2"],
-             "number_of_variable_sites": 82},
-        ],
-        None,
-    ))
-
-def old_format_simulations(sim_config):
-    """As written before the variable sites were recorded with labels."""
-    return hand_made_simulations(sim_config,
-        variable_sites_key = "numbers_of_variable_sites",
-        variable_sites = ([76, 77, 82], None))
 
 
 class StudyTestCase(unittest.TestCase):
@@ -231,19 +323,23 @@ class StudyTestCase(unittest.TestCase):
         temp_fs.purge()
 
     @classmethod
-    def prep(cls, base, extra_args = (), infer_configs = INFER_CONFIGS,
-            sim_config = SIM_CONFIG):
+    def study_path(cls, base):
+        return os.path.join(base, "study.yml")
+
+    @classmethod
+    def prep(cls, base, simulations = SIMULATIONS, analyses = ANALYSES,
+            number_of_chains = NUM_CHAINS, burnin = BURNIN, extra_args = ()):
+        """Write the study file (base/study.yml) and run prep-sims."""
+        study_path = write_study(cls.study_path(base), simulations, analyses,
+            number_of_chains = number_of_chains, burnin = burnin)
         return run_cli(prep_cli.main, [
             "-e", ECOEVOLITY_DIR,
-            "-c", os.path.join(base, "configs", sim_config),
             "-s", NUM_SIMS,
-            "-r", NUM_CHAINS,
             "-p", 2,
-            "-b", BURNIN,
             "--seed", SEED,
             "-o", os.path.join(base, "out"),
             *extra_args,
-            *(os.path.join(base, "configs", c) for c in infer_configs),
+            study_path,
         ])
 
     @classmethod
@@ -284,42 +380,48 @@ class SimStudyTestCase(StudyTestCase):
     def test_json_settings(self):
         d = self.sim_data
         self.assertEqual(d["seeds"], [SEED])
-        self.assertEqual(d["simulation_configs"], [f"../configs/{SIM_CONFIG}"])
-        self.assertEqual(d["inference_configs"],
-            [f"../configs/{c}" for c in INFER_CONFIGS])
-        self.assertEqual(d["number_of_chains"], NUM_CHAINS)
-        self.assertEqual(d["burnin"], BURNIN)
+        self.assertEqual(d["study"], expected_study(SIMULATIONS, ANALYSES))
         self.assertEqual(d["simulation_files_dir"], "simulation-files")
-        self.assertEqual(d["simcoevolity_options"], DEFAULT_SIMCO_OPTIONS)
-        self.assertNotIn("number_of_prior_draws", d)
+        for key in ("simulation_configs", "inference_configs",
+                "number_of_chains", "burnin", "simcoevolity_options",
+                "number_of_prior_draws"):
+            self.assertNotIn(key, d)
 
     def test_json_simulations(self):
         sims = self.sim_data["simulations"]
-        self.assertEqual(list(sims), [f"../configs/{SIM_CONFIG}"])
-        reps = sims[f"../configs/{SIM_CONFIG}"]
+        self.assertEqual(list(sims), ["hyper"])
+        reps = sims["hyper"]
         self.assertEqual(len(reps), NUM_SIMS)
         for true_path, rep in reps.items():
-            self.assertRegex(true_path,
-                r"^simulation-files/seed-\d+-simcoevolity-sim-\d+-true-values\.txt\.gz$")
+            m = re.match(
+                r"^simulation-files/(seed-\d+-simcoevolity-sim-\d+)-true-values\.txt\.gz$",
+                true_path)
+            self.assertIsNotNone(m, msg = true_path)
             self.assertTrue(os.path.isfile(self.resolve(true_path)))
+            self.assertNotIn("variable_sites", rep)
             self.assertNotIn("numbers_of_variable_sites", rep)
-            # One entry per comparison, with its population labels (as
-            # ecoevolity printed them)
-            vs = rep["variable_sites"]
-            self.assertIsInstance(vs, list)
-            self.assertEqual(len(vs), 3)
-            for entry in vs:
-                self.assertEqual(set(entry),
-                    {"population_labels", "number_of_variable_sites"})
-                self.assertIsInstance(entry["number_of_variable_sites"], int)
-            self.assertEqual(
-                {frozenset(e["population_labels"]) for e in vs},
-                {frozenset(l) for l in STUDY_LABELS})
-            self.assertEqual(sorted(rep["analyses"]),
-                sorted(f"../configs/{c}" for c in INFER_CONFIGS))
-            for infer_config, analysis in rep["analyses"].items():
+            self.assertEqual(sorted(rep["analyses"]), ["exp", "hyper"])
+            counts = []
+            for name, analysis in rep["analyses"].items():
+                # Named '<simcoevolity config prefix>-<analysis name>.yml'
+                self.assertEqual(analysis["replicate_inference_config"],
+                    f"simulation-files/{m.group(1)}-config-{name}.yml")
                 self.assertTrue(os.path.isfile(
                     self.resolve(analysis["replicate_inference_config"])))
+                # One entry per comparison, with its population labels (as
+                # ecoevolity printed them)
+                vs = analysis["variable_sites"]
+                self.assertIsInstance(vs, list)
+                self.assertEqual(len(vs), 3)
+                for entry in vs:
+                    self.assertEqual(set(entry),
+                        {"population_labels", "number_of_variable_sites"})
+                    self.assertIsInstance(entry["number_of_variable_sites"], int)
+                self.assertEqual(
+                    {frozenset(e["population_labels"]) for e in vs},
+                    {frozenset(l) for l in STUDY_LABELS})
+                counts.append({frozenset(e["population_labels"]):
+                    e["number_of_variable_sites"] for e in vs})
                 self.assertEqual(len(analysis["chains"]), NUM_CHAINS)
                 for chain in analysis["chains"].values():
                     self.assertTrue(chain["state_log_path"].endswith(".log.gz"))
@@ -329,10 +431,12 @@ class SimStudyTestCase(StudyTestCase):
                     self.assertEqual(
                         len(read_table(self.resolve(chain["state_log_path"]))),
                         ROWS_PER_LOG)
+            # Both analyses analyze all the sites of the same data
+            self.assertEqual(counts[0], counts[1])
 
     def test_chain_seeds_are_unique(self):
         seeds = [s for _, _, _, s, _ in chain_paths(self.sim_data)]
-        self.assertEqual(len(seeds), NUM_SIMS * len(INFER_CONFIGS) * NUM_CHAINS)
+        self.assertEqual(len(seeds), NUM_SIMS * len(ANALYSES) * NUM_CHAINS)
         self.assertEqual(len(set(seeds)), len(seeds))
 
     def test_no_uncompressed_state_logs_left(self):
@@ -361,21 +465,24 @@ class SimStudyTestCase(StudyTestCase):
 
     def test_summary_rows(self):
         df = self.summary_rows()
-        self.assertEqual(len(df), NUM_SIMS * len(INFER_CONFIGS))
-        self.assertEqual(set(df["simulation_config"]), {SIM_CONFIG})
-        self.assertEqual(sorted(df["inference_config"]),
-            sorted(INFER_CONFIGS * NUM_SIMS))
+        self.assertEqual(len(df), NUM_SIMS * len(ANALYSES))
+        self.assertNotIn("simulation_config", df.columns)
+        self.assertNotIn("inference_config", df.columns)
+        # The labels of the study file
+        self.assertEqual(set(df["simulation"]), {"Hyper sim"})
+        self.assertEqual(sorted(df["analysis"]),
+            sorted(["Hyper-exp", "Exp"] * NUM_SIMS))
         self.assertEqual(set(df["sample_size"]),
             {NUM_CHAINS * (ROWS_PER_LOG - BURNIN)})
 
     def test_summary_values_match_output_files(self):
         df = self.summary_rows()
         checked = 0
-        for _, true_path, infer_config, _, _ in chain_paths(self.sim_data):
+        for _, true_path, name, _, _ in chain_paths(self.sim_data):
             m = re.search(r"seed-(\d+)-simcoevolity-sim-(\d+)-", true_path)
             sim_id = f"{m.group(1)}-{m.group(2)}"
             rows = df[(df["simulation_id"] == sim_id) &
-                (df["inference_config"] == os.path.basename(infer_config))]
+                (df["analysis"] == ANALYSIS_LABELS[name])]
             self.assertEqual(len(rows), 1)
             row = rows.iloc[0]
             true_values = read_table(self.resolve(true_path))[0]
@@ -383,9 +490,8 @@ class SimStudyTestCase(StudyTestCase):
                 true_values[f"root_height_index_{l}"] for l in COMP_LABELS))
             self.assertEqual(row["true_num_events"],
                 int(true_values["number_of_events"]))
-            analysis = (self.sim_data["simulations"]
-                [f"../configs/{SIM_CONFIG}"][true_path]
-                ["analyses"][infer_config])
+            analysis = (self.sim_data["simulations"]["hyper"][true_path]
+                ["analyses"][name])
             samples = []
             for chain in analysis["chains"].values():
                 samples.extend(read_table(
@@ -397,15 +503,27 @@ class SimStudyTestCase(StudyTestCase):
                     float(true_values[key]))
                 self.assertAlmostEqual(row[f"mean_{key}"],
                     statistics.mean(float(s[key]) for s in samples))
-            vs = (self.sim_data["simulations"][f"../configs/{SIM_CONFIG}"]
-                [true_path]["variable_sites"])
+            vs = analysis["variable_sites"]
             for l in COMP_LABELS:
                 entries = [e for e in vs if l in e["population_labels"]]
                 self.assertEqual(len(entries), 1)
                 self.assertEqual(row[f"n_var_sites_{l}"],
                     entries[0]["number_of_variable_sites"])
             checked += 1
-        self.assertEqual(checked, NUM_SIMS * len(INFER_CONFIGS) * NUM_CHAINS)
+        self.assertEqual(checked, NUM_SIMS * len(ANALYSES) * NUM_CHAINS)
+
+    EXPECTED_PLOTS = [
+        "nevents-heatmap-grid",
+        "nevents-error-scatter-grid",
+        "true-model-prob-violin-grid",
+        "true-model-rank-sum-violin-grid",
+        "map-nevents-abs-error-violin-grid",
+        "true-nevents-prob-violin-grid",
+        "true-nevents-rank-sum-violin-grid",
+        "map-model-distance-violin-grid",
+    ] + [f"{p}-{s}" for p in ("concentration", "root_height",
+            "pop_size_root", "time_prior_parameter_0")
+        for s in ("scatter-grid", "error-scatter-grid")]
 
     def test_viz(self):
         plot_dir = os.path.join(self.base, "plots")
@@ -417,26 +535,56 @@ class SimStudyTestCase(StudyTestCase):
                 "--plot-ext", "png",
                 self.summary_path,
             ])
+        self.assertGreater(len(violin_grid.call_args_list), 0)
         for call in violin_grid.call_args_list:
             self.assertEqual(call.kwargs["plot_label_template"],
                 "True model: {col_name}")
-        expected = [
-            "nevents-heatmap-grid",
-            "nevents-error-scatter-grid",
-            "true-model-prob-violin-grid",
-            "true-model-rank-sum-violin-grid",
-            "map-nevents-abs-error-violin-grid",
-            "true-nevents-prob-violin-grid",
-            "true-nevents-rank-sum-violin-grid",
-            "map-model-distance-violin-grid",
-        ]
-        for p in ("concentration", "root_height", "pop_size_root",
-                "time_prior_parameter_0"):
-            expected.append(f"{p}-scatter-grid")
-            expected.append(f"{p}-error-scatter-grid")
+            # One plot per simulation, with a violin per analysis, labeled
+            # with the study file's labels
+            data = call.kwargs["data"]
+            self.assertEqual(set(data[call.kwargs["plot_col"]]), {"Hyper sim"})
+            self.assertEqual(set(data[call.kwargs["categorical_col"]]),
+                {"Hyper-exp", "Exp"})
         self.assertEqual(
             sorted(os.listdir(plot_dir)),
-            sorted(f"{e}.png" for e in expected))
+            sorted(f"{e}.png" for e in self.EXPECTED_PLOTS))
+
+    def test_viz_label_options_take_study_labels(self):
+        # -o/--config-label-order and -c/--comparison take the labels of
+        # the study file
+        plot_dir = os.path.join(self.base, "plots-labels")
+        real_violin_grid = pycoevolity.plotting.plot_violin_grid
+        with mock.patch("pycoevolity.plotting.plot_violin_grid",
+                wraps = real_violin_grid) as violin_grid:
+            _, err = run_cli(viz_cli.main, [
+                "--output-dir", plot_dir,
+                "--plot-ext", "png",
+                "-o", "Exp; Hyper-exp; Hyper sim",
+                "-c", "Exp", "Hyper-exp",
+                self.summary_path,
+            ])
+        # Labels that do not match a violin are skipped with a warning
+        self.assertNotIn("not present", err)
+        self.assertGreater(len(violin_grid.call_args_list), 0)
+        for call in violin_grid.call_args_list:
+            self.assertEqual(list(call.kwargs["ordered_labels"]),
+                ["Exp", "Hyper-exp", "Hyper sim"])
+            self.assertEqual([list(c) for c in call.kwargs["comparisons"]],
+                [["Exp", "Hyper-exp"]])
+        self.assertEqual(
+            sorted(os.listdir(plot_dir)),
+            sorted(f"{e}.png" for e in self.EXPECTED_PLOTS))
+
+    def test_viz_help_has_no_config_label_file(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                viz_cli.main(["--help"])
+        help_text = re.sub(r"\s+", " ", out.getvalue())
+        self.assertNotIn("config-label-file", help_text)
+        self.assertNotIn("simulation_config", help_text)
+        self.assertNotIn("inference_config", help_text)
 
 
 @requires_ecoevolity
@@ -444,12 +592,11 @@ class ResumeAnalysesTestCase(StudyTestCase):
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         self.json_path = os.path.join(self.base, "out", "simulation-data.json")
         self.prep(self.base)
         self.analyze(self.json_path)
-
-    def tearDown(self):
-        self.remove_study(self.temp_fs)
 
     def test_rerun_only_missing_chain(self):
         with open(self.json_path) as f:
@@ -484,12 +631,11 @@ class AppendSimulationsTestCase(StudyTestCase):
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         self.out_dir = os.path.join(self.base, "out")
         self.json_path = os.path.join(self.out_dir, "simulation-data.json")
         self.prep(self.base)
-
-    def tearDown(self):
-        self.remove_study(self.temp_fs)
 
     def append(self, seed):
         return run_cli(prep_cli.main, [
@@ -503,18 +649,31 @@ class AppendSimulationsTestCase(StudyTestCase):
     def test_append(self):
         with open(self.json_path) as f:
             before = json.load(f)
+        # The settings are recorded in the simulation-data file, so the
+        # study file is not needed
+        os.remove(self.study_path(self.base))
         self.append(999)
         with open(self.json_path) as f:
             after = json.load(f)
         self.assertEqual(after["seeds"], [SEED, 999])
-        sims = after["simulations"][f"../configs/{SIM_CONFIG}"]
-        old = before["simulations"][f"../configs/{SIM_CONFIG}"]
+        self.assertEqual(after["study"], before["study"])
+        self.assertEqual(list(after["simulations"]), ["hyper"])
+        sims = after["simulations"]["hyper"]
+        old = before["simulations"]["hyper"]
         self.assertEqual(len(sims), NUM_SIMS + 2)
         for true_path, rep in old.items():
             self.assertEqual(sims[true_path], rep)
         for true_path in set(sims) - set(old):
             self.assertTrue(os.path.isfile(os.path.join(self.out_dir, true_path)))
-            for analysis in sims[true_path]["analyses"].values():
+            prefix = true_path[:-len("-true-values.txt.gz")]
+            self.assertEqual(sorted(sims[true_path]["analyses"]),
+                ["exp", "hyper"])
+            for name, analysis in sims[true_path]["analyses"].items():
+                self.assertEqual(analysis["replicate_inference_config"],
+                    f"{prefix}-config-{name}.yml")
+                self.assertTrue(os.path.isfile(os.path.join(self.out_dir,
+                    analysis["replicate_inference_config"])))
+                self.assertIsNone(analysis["variable_sites"])
                 self.assertEqual(len(analysis["chains"]), NUM_CHAINS)
                 for chain in analysis["chains"].values():
                     self.assertIsNone(chain["state_log_path"])
@@ -539,12 +698,15 @@ class InterruptAnalysesTestCase(StudyTestCase):
     stop it promptly, record the chains that finished, and leave no ecoevolity
     processes running.
 
-    The study has a fast inference config (exp.yml, 2000 generations, well
-    under a second) and a slow one (200000 generations, tens of seconds).
+    The study has a fast analysis ('exp': exp.yml, 2000 generations, well
+    under a second) and a slow one ('slow': 200000 generations, tens of
+    seconds).
     """
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         slow = os.path.join(self.base, "configs", "slow.yml")
         with open(os.path.join(self.base, "configs", "exp.yml")) as f:
             text = f.read()
@@ -552,7 +714,10 @@ class InterruptAnalysesTestCase(StudyTestCase):
         with open(slow, "w") as f:
             f.write(text.replace("chain_length: 2000\n", "chain_length: 200000\n"))
         self.json_path = os.path.join(self.base, "out", "simulation-data.json")
-        self.prep(self.base, infer_configs = ("exp.yml", "slow.yml"))
+        self.prep(self.base, analyses = (
+            analysis_entry("exp", "exp.yml"),
+            analysis_entry("slow", "slow.yml"),
+        ))
         self.proc = None
 
     def tearDown(self):
@@ -562,7 +727,6 @@ class InterruptAnalysesTestCase(StudyTestCase):
             except ProcessLookupError:
                 pass
             self.proc.wait()
-        self.remove_study(self.temp_fs)
 
     def test_interrupt(self):
         sim_files_dir = os.path.join(self.base, "out", "simulation-files")
@@ -595,11 +759,14 @@ class InterruptAnalysesTestCase(StudyTestCase):
 
         with open(self.json_path) as f:
             d = json.load(f)
-        for _, _, infer_config, _, chain in chain_paths(d):
-            if os.path.basename(infer_config) == "exp.yml":
+        names = set()
+        for _, _, name, _, chain in chain_paths(d):
+            names.add(name)
+            if name == "exp":
                 self.assertIsNotNone(chain["state_log_path"])
             else:
                 self.assertIsNone(chain["state_log_path"])
+        self.assertEqual(names, {"exp", "slow"})
 
 
 @requires_ecoevolity
@@ -612,10 +779,9 @@ class VetPriorTestCase(StudyTestCase):
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         self.out_dir = os.path.join(self.base, "vet")
-
-    def tearDown(self):
-        self.remove_study(self.temp_fs)
 
     def vet(self, *extra_args, config = "vet.yml"):
         return run_cli(vet_cli.main, [
@@ -682,13 +848,13 @@ class VetPriorTestCase(StudyTestCase):
 
 def replicate_configs(sim_data, out_dir):
     """
-    All (true values path, inference config, absolute path of replicate
+    All (true values path, analysis name, absolute path of replicate
     inference config).
     """
-    for sim_config, sims in sim_data["simulations"].items():
+    for sim_name, sims in sim_data["simulations"].items():
         for true_path, rep in sims.items():
-            for infer_config, analysis in rep["analyses"].items():
-                yield (true_path, infer_config, os.path.join(out_dir,
+            for name, analysis in rep["analyses"].items():
+                yield (true_path, name, os.path.join(out_dir,
                     analysis["replicate_inference_config"]))
 
 def read_yaml(path):
@@ -720,6 +886,12 @@ def read_nexus_matrix(path):
         rows.append((rm.group(1), rm.group(2)))
     return nchar, rows
 
+def nexus_charsets(path):
+    """The charset lines of a NEXUS file (e.g., 'Charset locus1=1-50;')."""
+    with open(path) as f:
+        return re.findall(r"^\s*charset\s+.*$", f.read(),
+            re.IGNORECASE | re.MULTILINE)
+
 def nexus_population_labels(path):
     """
     The population labels of a NEXUS file written by simcoevolity, whose
@@ -731,6 +903,10 @@ def nexus_population_labels(path):
 def is_nexus(path):
     with open(path) as f:
         return f.read(6).upper() == "#NEXUS"
+
+def summary_sim_id(true_path):
+    m = re.search(r"seed-(\d+)-simcoevolity-sim-(\d+)-", true_path)
+    return f"{m.group(1)}-{m.group(2)}"
 
 # Comparison of the study, by the label of its first population -> the
 # number of sites of the study's data files (YAML data: the sums of the
@@ -745,12 +921,16 @@ class NexusStudyTestCase(StudyTestCase):
     """
     prep -> analyze -> sum on the NEXUS study: data simulated (as NEXUS, one
     site per charset) under nexus.yml, analyzed with nexus.yml and exp.yml
-    (whose data files are YAML files with different names).
+    (whose data files are YAML files with different names). No labels are
+    given in the study file, so the names are used.
     """
 
-    sim_config = "nexus.yml"
-    infer_configs = ("nexus.yml", "exp.yml")
-    simco_args = ("--nexus", "--charsets", "--max-one-variable-site-per-locus")
+    simulations = (sim_entry("nexus", "nexus.yml", nexus = True,
+        charsets = True, max_one_variable_site_per_locus = True),)
+    analyses = (
+        analysis_entry("nexus", "nexus.yml"),
+        analysis_entry("exp", "exp.yml"),
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -759,9 +939,8 @@ class NexusStudyTestCase(StudyTestCase):
         cls.json_path = os.path.join(cls.out_dir, "simulation-data.json")
         try:
             cls.prep(cls.base,
-                extra_args = cls.simco_args,
-                infer_configs = cls.infer_configs,
-                sim_config = cls.sim_config)
+                simulations = cls.simulations,
+                analyses = cls.analyses)
             cls.analyze(cls.json_path)
             run_cli(sum_cli.main, ["-p", 2, cls.json_path])
         except BaseException:
@@ -778,22 +957,22 @@ class NexusStudyTestCase(StudyTestCase):
 
     def test_json(self):
         d = self.sim_data
-        self.assertEqual(d["simulation_configs"], ["../configs/nexus.yml"])
-        self.assertEqual(d["inference_configs"],
-            [f"../configs/{c}" for c in self.infer_configs])
-        expected = dict(DEFAULT_SIMCO_OPTIONS)
-        expected.update({
+        expected = expected_study(self.simulations, self.analyses)
+        self.assertEqual(d["study"], expected)
+        options = dict(DEFAULT_SIMCO_OPTIONS)
+        options.update({
             "nexus": True,
             "charsets": True,
             "max_one_variable_site_per_locus": True,
         })
-        self.assertEqual(d["simcoevolity_options"], expected)
+        self.assertEqual(
+            d["study"]["simulations"][0]["simcoevolity_options"], options)
+        self.assertNotIn("simcoevolity_options", d)
         self.assertNotIn("number_of_prior_draws", d)
-        reps = d["simulations"]["../configs/nexus.yml"]
+        reps = d["simulations"]["nexus"]
         self.assertEqual(len(reps), NUM_SIMS)
         for rep in reps.values():
-            self.assertEqual(sorted(rep["analyses"]),
-                sorted(f"../configs/{c}" for c in self.infer_configs))
+            self.assertEqual(sorted(rep["analyses"]), ["exp", "nexus"])
 
     def test_simulated_data_are_nexus_with_one_site_per_locus(self):
         checked = 0
@@ -807,15 +986,16 @@ class NexusStudyTestCase(StudyTestCase):
                 for _, seq in rows:
                     self.assertEqual(len(seq), nchar)
                 checked += 1
-        self.assertEqual(checked, NUM_SIMS * len(self.infer_configs) * 3)
+        self.assertEqual(checked, NUM_SIMS * len(self.analyses) * 3)
 
     def test_replicate_configs_match_comparisons_by_labels(self):
-        orig = {c: read_yaml(os.path.join(self.base, "configs", c))
-            for c in self.infer_configs}
+        orig = {
+            "nexus": read_yaml(os.path.join(self.base, "configs", "nexus.yml")),
+            "exp": read_yaml(os.path.join(self.base, "configs", "exp.yml")),
+        }
         sim_files = {}
-        for true_path, infer_config, rep_config in replicate_configs(
+        for true_path, name, rep_config in replicate_configs(
                 self.sim_data, self.out_dir):
-            name = os.path.basename(infer_config)
             c = read_yaml(rep_config)
             # Modeling settings from the inference config
             self.assertEqual(c["event_time_prior"],
@@ -841,10 +1021,11 @@ class NexusStudyTestCase(StudyTestCase):
 
     def test_summary(self):
         df = pd.read_csv(self.summary_path, sep = "\t")
-        self.assertEqual(len(df), NUM_SIMS * len(self.infer_configs))
-        self.assertEqual(set(df["simulation_config"]), {"nexus.yml"})
-        self.assertEqual(sorted(df["inference_config"]),
-            sorted(self.infer_configs * NUM_SIMS))
+        self.assertEqual(len(df), NUM_SIMS * len(self.analyses))
+        # The labels default to the names
+        self.assertEqual(set(df["simulation"]), {"nexus"})
+        self.assertEqual(sorted(df["analysis"]),
+            sorted(["nexus", "exp"] * NUM_SIMS))
         for l in COMP_LABELS:
             for col in (f"true_root_height_{l}", f"mean_root_height_{l}",
                     f"n_var_sites_{l}"):
@@ -892,7 +1073,7 @@ class CountVariableSitesTestCase(unittest.TestCase):
 @requires_ecoevolity
 class ReorderedComparisonsTestCase(StudyTestCase):
     """
-    prep -> analyze -> sum with two inference configs that list the same
+    prep -> analyze -> sum with two analyses whose configs list the same
     comparisons in different orders: exp.yml (comparisons 1, 2, 3) and
     exp-reordered.yml (3, 1, 2). The data are simulated as NEXUS files
     (under nexus.yml, 200 sites per comparison), so the number of variable
@@ -900,8 +1081,11 @@ class ReorderedComparisonsTestCase(StudyTestCase):
     count_variable_sites).
     """
 
-    sim_config = "nexus.yml"
-    infer_configs = ("exp.yml", "exp-reordered.yml")
+    simulations = (sim_entry("nexus", "nexus.yml", nexus = True),)
+    analyses = (
+        analysis_entry("exp", "exp.yml"),
+        analysis_entry("exp-reordered", "exp-reordered.yml"),
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -910,9 +1094,8 @@ class ReorderedComparisonsTestCase(StudyTestCase):
         cls.json_path = os.path.join(cls.out_dir, "simulation-data.json")
         try:
             cls.prep(cls.base,
-                extra_args = ("--nexus",),
-                infer_configs = cls.infer_configs,
-                sim_config = cls.sim_config)
+                simulations = cls.simulations,
+                analyses = cls.analyses)
             cls.analyze(cls.json_path)
             run_cli(sum_cli.main, ["-p", 2, cls.json_path])
         except BaseException:
@@ -933,7 +1116,7 @@ class ReorderedComparisonsTestCase(StudyTestCase):
         sites}, counted from the simulated data files.
         """
         expected = {}
-        for true_path, infer_config, rep_config in replicate_configs(
+        for true_path, name, rep_config in replicate_configs(
                 self.sim_data, self.out_dir):
             counts = {}
             for path in data_paths(rep_config):
@@ -950,19 +1133,19 @@ class ReorderedComparisonsTestCase(StudyTestCase):
 
     def test_replicate_configs_keep_comparison_order(self):
         orders = {
-            "exp.yml": [{"c1sp1", "c1sp2"}, {"c2sp1", "c2sp2"},
+            "exp": [{"c1sp1", "c1sp2"}, {"c2sp1", "c2sp2"},
                 {"c3sp1", "c3sp2"}],
-            "exp-reordered.yml": [{"c3sp1", "c3sp2"}, {"c1sp1", "c1sp2"},
+            "exp-reordered": [{"c3sp1", "c3sp2"}, {"c1sp1", "c1sp2"},
                 {"c2sp1", "c2sp2"}],
         }
         checked = 0
-        for _, infer_config, rep_config in replicate_configs(
+        for _, name, rep_config in replicate_configs(
                 self.sim_data, self.out_dir):
             self.assertEqual(
                 [nexus_population_labels(p) for p in data_paths(rep_config)],
-                orders[os.path.basename(infer_config)])
+                orders[name])
             checked += 1
-        self.assertEqual(checked, NUM_SIMS * len(self.infer_configs))
+        self.assertEqual(checked, NUM_SIMS * len(self.analyses))
 
     def test_all_chains_ran(self):
         n = 0
@@ -971,46 +1154,402 @@ class ReorderedComparisonsTestCase(StudyTestCase):
             self.assertTrue(os.path.isfile(
                 os.path.join(self.out_dir, chain["state_log_path"])))
             n += 1
-        self.assertEqual(n, NUM_SIMS * len(self.infer_configs) * NUM_CHAINS)
+        self.assertEqual(n, NUM_SIMS * len(self.analyses) * NUM_CHAINS)
 
     def test_variable_sites_in_json(self):
         expected = self.expected_counts()
-        reps = self.sim_data["simulations"][f"../configs/{self.sim_config}"]
+        reps = self.sim_data["simulations"]["nexus"]
+        checked = 0
         for true_path, rep in reps.items():
+            self.assertNotIn("variable_sites", rep)
             self.assertNotIn("numbers_of_variable_sites", rep)
-            vs = rep["variable_sites"]
-            self.assertEqual(len(vs), 3)
-            for entry in vs:
-                self.assertEqual(set(entry),
-                    {"population_labels", "number_of_variable_sites"})
-            self.assertEqual(
-                {frozenset(e["population_labels"]):
-                    e["number_of_variable_sites"] for e in vs},
-                expected[true_path])
+            for name, analysis in rep["analyses"].items():
+                vs = analysis["variable_sites"]
+                self.assertEqual(len(vs), 3)
+                for entry in vs:
+                    self.assertEqual(set(entry),
+                        {"population_labels", "number_of_variable_sites"})
+                self.assertEqual(
+                    {frozenset(e["population_labels"]):
+                        e["number_of_variable_sites"] for e in vs},
+                    expected[true_path])
+                checked += 1
+        self.assertEqual(checked, NUM_SIMS * len(self.analyses))
 
     def test_summary_n_var_sites(self):
         expected = self.expected_counts()
         df = pd.read_csv(self.summary_path, sep = "\t")
-        self.assertEqual(len(df), NUM_SIMS * len(self.infer_configs))
+        self.assertEqual(len(df), NUM_SIMS * len(self.analyses))
         checked = 0
         for true_path, counts in expected.items():
-            m = re.search(r"seed-(\d+)-simcoevolity-sim-(\d+)-", true_path)
-            sim_id = f"{m.group(1)}-{m.group(2)}"
-            for infer_config in self.infer_configs:
+            sim_id = summary_sim_id(true_path)
+            for label in ("exp", "exp-reordered"):
                 rows = df[(df["simulation_id"] == sim_id) &
-                    (df["inference_config"] == infer_config)]
+                    (df["analysis"] == label)]
                 self.assertEqual(len(rows), 1)
                 row = rows.iloc[0]
                 for l1, l2 in STUDY_LABELS:
                     self.assertEqual(row[f"n_var_sites_{l1}"],
                         counts[frozenset((l1, l2))],
-                        msg = f"{sim_id} {infer_config} {l1}")
+                        msg = f"{sim_id} {label} {l1}")
                     checked += 1
-        self.assertEqual(checked, NUM_SIMS * len(self.infer_configs) * 3)
+        self.assertEqual(checked, NUM_SIMS * len(self.analyses) * 3)
         # The comparisons of a simulation have different counts, so labeling
         # the counts by position would be caught
         self.assertTrue(any(len(set(c.values())) == 3
             for c in expected.values()))
+
+
+@requires_ecoevolity
+class MultipleSimulationsTestCase(StudyTestCase):
+    """
+    prep -> analyze -> sum on a study with two simulations of the same
+    config (nexus.yml) with different simcoevolity options:
+
+    -   'loci' (label 'Linked loci'): NEXUS output with the charsets of the
+        data (4 loci of 50 sites, so 200 sites);
+    -   'unlinked' (label 'Unlinked'): the defaults (YAML allele counts,
+        200 unlinked sites);
+
+    and two analyses of the same config (exp.yml) under different names
+    ('exp-a', labeled 'Exp A', and 'exp-b', labeled 'Exp B'). The analyses
+    must differ (two analyses of the same config and data are an error), so
+    exp-b is variable_sites_only; neither simulation removes constant sites,
+    so the analyses differ, but ecoevolity reports the same numbers of
+    variable sites for both.
+    """
+
+    simulations = (
+        sim_entry("loci", "nexus.yml", label = "Linked loci", nexus = True,
+            charsets = True),
+        sim_entry("unlinked", "nexus.yml", label = "Unlinked"),
+    )
+    analyses = (
+        analysis_entry("exp-a", "exp.yml", label = "Exp A"),
+        analysis_entry("exp-b", "exp.yml", label = "Exp B",
+            data = "variable_sites_only"),
+    )
+    sim_labels = {"loci": "Linked loci", "unlinked": "Unlinked"}
+    analysis_labels = {"exp-a": "Exp A", "exp-b": "Exp B"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_fs, cls.base = cls.make_study()
+        cls.out_dir = os.path.join(cls.base, "out")
+        cls.json_path = os.path.join(cls.out_dir, "simulation-data.json")
+        try:
+            cls.prep(cls.base,
+                simulations = cls.simulations,
+                analyses = cls.analyses)
+            cls.analyze(cls.json_path)
+            run_cli(sum_cli.main, ["-p", 2, cls.json_path])
+        except BaseException:
+            # tearDownClass is not run if setUpClass fails
+            cls.remove_study(cls.temp_fs)
+            raise
+        cls.summary_path = os.path.join(cls.out_dir, "results-summary.tsv.gz")
+        with open(cls.json_path) as f:
+            cls.sim_data = json.load(f)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.remove_study(cls.temp_fs)
+
+    def resolve(self, rel_path):
+        return os.path.join(self.out_dir, rel_path)
+
+    def test_json(self):
+        d = self.sim_data
+        self.assertEqual(d["study"],
+            expected_study(self.simulations, self.analyses))
+        self.assertEqual(list(d["simulations"]), ["loci", "unlinked"])
+        true_paths = set()
+        for sim_name, reps in d["simulations"].items():
+            self.assertEqual(len(reps), NUM_SIMS)
+            for true_path, rep in reps.items():
+                true_paths.add(true_path)
+                prefix = true_path[:-len("-true-values.txt.gz")]
+                self.assertEqual(sorted(rep["analyses"]), ["exp-a", "exp-b"])
+                rep_configs = []
+                for name, analysis in rep["analyses"].items():
+                    self.assertEqual(analysis["replicate_inference_config"],
+                        f"{prefix}-config-{name}.yml")
+                    rep_configs.append(self.resolve(
+                        analysis["replicate_inference_config"]))
+                # Two replicate configs of the same data
+                self.assertEqual(data_paths(rep_configs[0]),
+                    data_paths(rep_configs[1]))
+        self.assertEqual(len(true_paths), 2 * NUM_SIMS)
+
+    def data_files(self, sim_name):
+        paths = set()
+        reps = {"simulations": {sim_name:
+            self.sim_data["simulations"][sim_name]}}
+        for _, _, rep_config in replicate_configs(reps, self.out_dir):
+            paths.update(data_paths(rep_config))
+        self.assertEqual(len(paths), NUM_SIMS * 3)
+        return sorted(paths)
+
+    def test_each_simulation_has_its_own_options(self):
+        for path in self.data_files("loci"):
+            self.assertTrue(is_nexus(path), msg = path)
+            nchar, rows = read_nexus_matrix(path)
+            self.assertEqual(nchar, 200)
+            self.assertEqual(len(rows), 8)
+            self.assertEqual(len(nexus_charsets(path)), NEXUS_NUMBER_OF_LOCI)
+        for path in self.data_files("unlinked"):
+            self.assertFalse(is_nexus(path), msg = path)
+            data = read_yaml(path)
+            self.assertEqual(sum(data["pattern_weights"]),
+                NEXUS_NUMBER_OF_SITES[data["population_labels"][0]])
+
+    def test_variable_sites_of_each_analysis(self):
+        checked = 0
+        for sim_name, reps in self.sim_data["simulations"].items():
+            for true_path, rep in reps.items():
+                counts = {}
+                for name, analysis in rep["analyses"].items():
+                    counts[name] = {frozenset(e["population_labels"]):
+                        e["number_of_variable_sites"]
+                        for e in analysis["variable_sites"]}
+                    self.assertEqual(set(counts[name]),
+                        {frozenset(l) for l in STUDY_LABELS})
+                    if sim_name == "loci":
+                        # Counted from the NEXUS files
+                        rep_config = self.resolve(
+                            analysis["replicate_inference_config"])
+                        self.assertEqual(counts[name], {
+                            frozenset(nexus_population_labels(p)):
+                                count_variable_sites(p)
+                            for p in data_paths(rep_config)})
+                    checked += 1
+                self.assertEqual(counts["exp-a"], counts["exp-b"])
+        self.assertEqual(checked, 2 * NUM_SIMS * 2)
+
+    def test_summary(self):
+        df = pd.read_csv(self.summary_path, sep = "\t")
+        self.assertEqual(len(df), 2 * NUM_SIMS * 2)
+        self.assertEqual(sorted(set(df["simulation"])),
+            ["Linked loci", "Unlinked"])
+        self.assertEqual(sorted(set(df["analysis"])), ["Exp A", "Exp B"])
+        checked = 0
+        for sim_name, true_path, name, _, _ in chain_paths(self.sim_data):
+            rows = df[(df["simulation"] == self.sim_labels[sim_name]) &
+                (df["simulation_id"] == summary_sim_id(true_path)) &
+                (df["analysis"] == self.analysis_labels[name])]
+            self.assertEqual(len(rows), 1)
+            row = rows.iloc[0]
+            analysis = self.sim_data["simulations"][sim_name][true_path][
+                "analyses"][name]
+            # The values of this analysis's chains (each analysis has its
+            # own chains, so swapped rows would be caught)
+            samples = []
+            for chain in analysis["chains"].values():
+                samples.extend(read_table(
+                    self.resolve(chain["state_log_path"]),
+                    skip_rows = BURNIN))
+            for l in COMP_LABELS:
+                key = f"root_height_{l}"
+                self.assertAlmostEqual(row[f"mean_{key}"],
+                    statistics.mean(float(s[key]) for s in samples))
+                entries = [e for e in analysis["variable_sites"]
+                    if l in e["population_labels"]]
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(row[f"n_var_sites_{l}"],
+                    entries[0]["number_of_variable_sites"])
+            checked += 1
+        self.assertEqual(checked, 2 * NUM_SIMS * 2 * NUM_CHAINS)
+
+
+def nexus_charset_ranges(path):
+    """
+    The (start, end) (1-based, inclusive) of the charsets of a NEXUS file
+    written by simcoevolity ('Charset locus1=1-50;').
+    """
+    with open(path) as f:
+        return [(int(a), int(b)) for a, b in re.findall(
+            r"^\s*charset\s+\S+?\s*=\s*(\d+)\s*-\s*(\d+)\s*;", f.read(),
+            re.IGNORECASE | re.MULTILINE)]
+
+def nexus_variable_columns(path):
+    """The 0-based indices of the variable columns of a NEXUS file."""
+    nchar, rows = read_nexus_matrix(path)
+    return [i for i in range(nchar)
+        if len({seq[i] for _, seq in rows} - NEXUS_MISSING_CHARACTERS) > 1]
+
+def number_of_loci_with_variable_sites(path):
+    variable = set(nexus_variable_columns(path))
+    return sum(1 for a, b in nexus_charset_ranges(path)
+        if any((i in variable) for i in range(a - 1, b)))
+
+
+@requires_ecoevolity
+class DataTreatmentsStudyTestCase(StudyTestCase):
+    """
+    prep -> analyze -> sum on a study with one simulation (nexus.yml, NEXUS
+    output with the data's charsets: 4 loci of 50 sites per comparison) and
+    three analyses of nexus.yml with each data treatment: 'all'
+    (as_simulated), 'one-snp' (one_snp_per_locus), and 'vso'
+    (variable_sites_only). The expected values are counted from the
+    simulated NEXUS files.
+    """
+
+    simulations = (sim_entry("linked", "nexus.yml", nexus = True,
+        charsets = True),)
+    analyses = (
+        analysis_entry("all", "nexus.yml", data = "as_simulated"),
+        analysis_entry("one-snp", "nexus.yml", data = "one_snp_per_locus"),
+        analysis_entry("vso", "nexus.yml", data = "variable_sites_only"),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_fs, cls.base = cls.make_study()
+        cls.out_dir = os.path.join(cls.base, "out")
+        cls.json_path = os.path.join(cls.out_dir, "simulation-data.json")
+        cls.sim_files_dir = os.path.join(cls.out_dir, "simulation-files")
+        try:
+            _, cls.prep_err = cls.prep(cls.base,
+                simulations = cls.simulations,
+                analyses = cls.analyses)
+            cls.analyze(cls.json_path)
+            run_cli(sum_cli.main, ["-p", 2, cls.json_path])
+        except BaseException:
+            # tearDownClass is not run if setUpClass fails
+            cls.remove_study(cls.temp_fs)
+            raise
+        cls.summary_path = os.path.join(cls.out_dir, "results-summary.tsv.gz")
+        with open(cls.json_path) as f:
+            cls.sim_data = json.load(f)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.remove_study(cls.temp_fs)
+
+    def resolve(self, rel_path):
+        return os.path.join(self.out_dir, rel_path)
+
+    def data_sets(self):
+        """(true values path, {analysis name: replicate config path})"""
+        reps = self.sim_data["simulations"]["linked"]
+        self.assertEqual(len(reps), NUM_SIMS)
+        for true_path, rep in reps.items():
+            yield true_path, {name: self.resolve(a["replicate_inference_config"])
+                for name, a in rep["analyses"].items()}
+
+    def test_json(self):
+        d = self.sim_data
+        self.assertEqual(d["study"],
+            expected_study(self.simulations, self.analyses))
+        self.assertEqual(
+            [a["data"] for a in d["study"]["analyses"]],
+            ["as_simulated", "one_snp_per_locus", "variable_sites_only"])
+        seeds = []
+        for true_path, rep in d["simulations"]["linked"].items():
+            self.assertEqual(set(rep), {"one_snp_per_locus_seed", "analyses"})
+            seed = rep["one_snp_per_locus_seed"]
+            self.assertIsInstance(seed, int)
+            seeds.append(seed)
+            self.assertEqual(sorted(rep["analyses"]), ["all", "one-snp", "vso"])
+        self.assertEqual(len(seeds), NUM_SIMS)
+
+    def test_no_warning(self):
+        # The simulation keeps constant sites
+        self.assertNotIn("WARNING", self.prep_err)
+
+    def test_copies(self):
+        checked = 0
+        for true_path, configs in self.data_sets():
+            simulated = data_paths(configs["all"])
+            copies = data_paths(configs["one-snp"])
+            self.assertEqual(len(simulated), 3)
+            # variable_sites_only analyzes the simulated files
+            self.assertEqual(data_paths(configs["vso"]), simulated)
+            for sim_path, copy_path in zip(simulated, copies):
+                # Next to the simulated file, named after it
+                self.assertEqual(copy_path,
+                    sim_path[:-len(".nex")] + "-one-snp-per-locus.nex")
+                self.assertEqual(os.path.dirname(copy_path),
+                    self.sim_files_dir)
+                self.assertTrue(is_nexus(copy_path))
+                self.assertEqual(nexus_charsets(copy_path), [])
+                with open(copy_path) as f:
+                    self.assertNotIn("begin sets", f.read().lower())
+                ranges = nexus_charset_ranges(sim_path)
+                self.assertEqual(ranges,
+                    [(1, 50), (51, 100), (101, 150), (151, 200)])
+                nchar, rows = read_nexus_matrix(sim_path)
+                copy_nchar, copy_rows = read_nexus_matrix(copy_path)
+                self.assertEqual([l for l, _ in copy_rows],
+                    [l for l, _ in rows])
+                # One column per locus with a variable site, each a variable
+                # column of its locus, in locus order
+                variable = nexus_variable_columns(sim_path)
+                loci = [(a, b) for a, b in ranges
+                    if any(a - 1 <= i <= b - 1 for i in variable)]
+                self.assertEqual(copy_nchar,
+                    number_of_loci_with_variable_sites(sim_path))
+                self.assertEqual(copy_nchar, len(loci))
+                self.assertGreater(copy_nchar, 0)
+                sim_columns = ["".join(s[i] for _, s in rows)
+                    for i in range(nchar)]
+                for j, (a, b) in enumerate(loci):
+                    column = "".join(s[j] for _, s in copy_rows)
+                    self.assertIn(column, [sim_columns[i] for i in variable
+                        if a - 1 <= i <= b - 1])
+                # Same format line
+                with open(sim_path) as f:
+                    sim_format = re.search(r"^\s*format\s.*$", f.read(),
+                        re.IGNORECASE | re.MULTILINE).group(0).strip()
+                with open(copy_path) as f:
+                    copy_format = re.search(r"^\s*format\s.*$", f.read(),
+                        re.IGNORECASE | re.MULTILINE).group(0).strip()
+                self.assertEqual(copy_format, sim_format)
+                checked += 1
+        self.assertEqual(checked, NUM_SIMS * 3)
+
+    def test_replicate_configs(self):
+        for true_path, configs in self.data_sets():
+            expected_removed = {"all": False, "one-snp": True, "vso": True}
+            for name, path in configs.items():
+                c = read_yaml(path)
+                for comp in c["comparisons"]:
+                    self.assertIs(comp["comparison"]["constant_sites_removed"],
+                        expected_removed[name], msg = f"{name} {path}")
+            all_paths = [comp["comparison"]["path"]
+                for comp in read_yaml(configs["all"])["comparisons"]]
+            self.assertEqual(
+                [comp["comparison"]["path"]
+                    for comp in read_yaml(configs["vso"])["comparisons"]],
+                all_paths)
+            self.assertEqual(
+                [comp["comparison"]["path"]
+                    for comp in read_yaml(configs["one-snp"])["comparisons"]],
+                [p[:-len(".nex")] + "-one-snp-per-locus.nex"
+                    for p in all_paths])
+
+    def test_summary_n_var_sites(self):
+        df = pd.read_csv(self.summary_path, sep = "\t")
+        self.assertEqual(len(df), NUM_SIMS * 3)
+        checked = 0
+        for true_path, configs in self.data_sets():
+            sim_id = summary_sim_id(true_path)
+            rows = {}
+            for name in ("all", "one-snp", "vso"):
+                r = df[(df["simulation_id"] == sim_id) &
+                    (df["analysis"] == name)]
+                self.assertEqual(len(r), 1)
+                rows[name] = r.iloc[0]
+            loci = {frozenset(nexus_population_labels(p)):
+                    number_of_loci_with_variable_sites(p)
+                for p in data_paths(configs["all"])}
+            for l1, l2 in STUDY_LABELS:
+                col = f"n_var_sites_{l1}"
+                self.assertEqual(rows["vso"][col], rows["all"][col])
+                self.assertEqual(rows["one-snp"][col],
+                    loci[frozenset((l1, l2))])
+                checked += 1
+        self.assertEqual(checked, NUM_SIMS * 3)
 
 
 @requires_ecoevolity
@@ -1022,32 +1561,26 @@ class BurninTooLargeTestCase(StudyTestCase):
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         self.out_dir = os.path.join(self.base, "out")
         self.json_path = os.path.join(self.out_dir, "simulation-data.json")
 
-    def tearDown(self):
-        self.remove_study(self.temp_fs)
-
     def test_sum_sims_error_names_burnin(self):
-        run_cli(prep_cli.main, [
-            "-e", ECOEVOLITY_DIR,
-            "-c", os.path.join(self.base, "configs", SIM_CONFIG),
-            "-s", NUM_SIMS,
-            "-r", NUM_CHAINS,
-            "-p", 2,
-            "-b", 150,
-            "--seed", SEED,
-            "-o", self.out_dir,
-            os.path.join(self.base, "configs", "exp.yml"),
-        ])
+        self.prep(self.base,
+            analyses = (analysis_entry("exp", "exp.yml"),),
+            burnin = 150)
         self.analyze(self.json_path)
         with self.assertRaises(errors.SimulationStudyError) as cm:
             run_cli(sum_cli.main, ["-p", 2, self.json_path])
         msg = str(cm.exception)
         self.assertRegex(msg, r"(?<![\d.])150(?![\d.])")
         self.assertRegex(msg, r"(?<![\d.])" + str(ROWS_PER_LOG) + r"(?![\d.])")
-        self.assertIn("--burnin", msg)
-        self.assertIn("pyco-eco-prep-sims", msg)
+        # How to fix it: the burn-in (now set in the study file, so the
+        # message may name the setting or the old option)
+        self.assertIn("burnin", msg)
+        self.assertTrue(any(s in msg for s in
+            ("pyco-eco-prep-sims", "study file")), msg = msg)
         self.assertFalse(os.path.exists(
             os.path.join(self.out_dir, "results-summary.tsv.gz")))
 
@@ -1064,16 +1597,15 @@ def is_singleton_pattern(pattern):
 
 @requires_ecoevolity
 class SimcoevolityOptionsTestCase(StudyTestCase):
-    """prep-sims runs simcoevolity with the options it is given."""
+    """prep-sims runs simcoevolity with the options of the study file."""
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         self.out_dir = os.path.join(self.base, "out")
         self.json_path = os.path.join(self.out_dir, "simulation-data.json")
         self.sim_files_dir = os.path.join(self.out_dir, "simulation-files")
-
-    def tearDown(self):
-        self.remove_study(self.temp_fs)
 
     def read_json(self):
         with open(self.json_path) as f:
@@ -1086,16 +1618,18 @@ class SimcoevolityOptionsTestCase(StudyTestCase):
         self.assertEqual(len(paths), NUM_SIMS * 3)
         return sorted(paths)
 
+    def options(self, d):
+        return d["study"]["simulations"][0]["simcoevolity_options"]
+
     def test_singleton_sample_probability(self):
         # nexus.yml's data have singleton patterns; the simulated data are
-        # written as YAML allele counts (without --nexus)
+        # written as YAML allele counts (without nexus)
         self.prep(self.base,
-            extra_args = ("--singleton-sample-probability", "0"),
-            infer_configs = ("exp.yml",),
-            sim_config = "nexus.yml")
+            simulations = (sim_entry("s", "nexus.yml",
+                singleton_sample_probability = 0.0),),
+            analyses = (analysis_entry("exp", "exp.yml"),))
         d = self.read_json()
-        self.assertEqual(d["simcoevolity_options"]["singleton_sample_probability"],
-            0.0)
+        self.assertEqual(self.options(d)["singleton_sample_probability"], 0.0)
         for path in self.simulated_data_files(d):
             self.assertFalse(is_nexus(path))
             data = read_yaml(path)
@@ -1108,14 +1642,12 @@ class SimcoevolityOptionsTestCase(StudyTestCase):
 
     def test_locus_size(self):
         self.prep(self.base,
-            extra_args = ("--locus-size", "100",
-                "--max-one-variable-site-per-locus"),
-            infer_configs = ("exp.yml",),
-            sim_config = "hyper-exp.yml")
+            simulations = (sim_entry("s", "hyper-exp.yml", locus_size = 100,
+                max_one_variable_site_per_locus = True),),
+            analyses = (analysis_entry("exp", "exp.yml"),))
         d = self.read_json()
-        self.assertEqual(d["simcoevolity_options"]["locus_size"], 100)
-        self.assertTrue(
-            d["simcoevolity_options"]["max_one_variable_site_per_locus"])
+        self.assertEqual(self.options(d)["locus_size"], 100)
+        self.assertTrue(self.options(d)["max_one_variable_site_per_locus"])
         for path in self.simulated_data_files(d):
             data = read_yaml(path)
             num_sites = sum(data["pattern_weights"])
@@ -1127,18 +1659,18 @@ class SimcoevolityOptionsTestCase(StudyTestCase):
         # missing.yml's comparison 1 has a column with no data
         with self.assertRaises(errors.PycoevolityError):
             self.prep(self.base,
-                infer_configs = ("exp.yml",),
-                sim_config = "missing.yml")
+                simulations = (sim_entry("s", "missing.yml"),),
+                analyses = (analysis_entry("exp", "exp.yml"),))
         self.assertFalse(os.path.exists(self.json_path))
         if os.path.isdir(self.sim_files_dir):
             self.assertEqual(os.listdir(self.sim_files_dir), [])
 
         self.prep(self.base,
-            extra_args = ("--relax-missing-sites",),
-            infer_configs = ("exp.yml",),
-            sim_config = "missing.yml")
+            simulations = (sim_entry("s", "missing.yml",
+                relax_missing_sites = True),),
+            analyses = (analysis_entry("exp", "exp.yml"),))
         d = self.read_json()
-        self.assertTrue(d["simcoevolity_options"]["relax_missing_sites"])
+        self.assertTrue(self.options(d)["relax_missing_sites"])
         for path in self.simulated_data_files(d):
             data = read_yaml(path)
             # The column with no data is dropped from comparison 1
@@ -1147,13 +1679,21 @@ class SimcoevolityOptionsTestCase(StudyTestCase):
                 expected -= 1
             self.assertEqual(sum(data["pattern_weights"]), expected)
 
-    def test_append_reuses_options(self):
-        self.prep(self.base,
-            extra_args = ("--nexus", "--charsets",
-                "--max-one-variable-site-per-locus"),
-            infer_configs = ("nexus.yml", "exp.yml"),
-            sim_config = "nexus.yml")
+    def test_append_reuses_settings_after_study_file_is_changed(self):
+        simulations = (sim_entry("nexus", "nexus.yml", nexus = True,
+            charsets = True, max_one_variable_site_per_locus = True),)
+        analyses = (
+            analysis_entry("nexus", "nexus.yml"),
+            analysis_entry("exp", "exp.yml"),
+        )
+        self.prep(self.base, simulations = simulations, analyses = analyses)
         before = self.read_json()
+        # Change every setting of the study file; the appended simulations
+        # use the settings recorded in the simulation-data file
+        write_study(self.study_path(self.base),
+            simulations = (sim_entry("other", "hyper-exp.yml"),),
+            analyses = (analysis_entry("other", "hyper-exp.yml"),),
+            number_of_chains = 1, burnin = 3)
         run_cli(prep_cli.main, [
             "-e", ECOEVOLITY_DIR,
             "-s", 2,
@@ -1163,21 +1703,27 @@ class SimcoevolityOptionsTestCase(StudyTestCase):
         ])
         after = self.read_json()
         self.assertEqual(after["seeds"], [SEED, 999])
-        self.assertEqual(after["simcoevolity_options"],
-            before["simcoevolity_options"])
-        old = before["simulations"]["../configs/nexus.yml"]
-        new = after["simulations"]["../configs/nexus.yml"]
+        self.assertEqual(after["study"], before["study"])
+        self.assertEqual(after["study"],
+            expected_study(simulations, analyses))
+        self.assertEqual(list(after["simulations"]), ["nexus"])
+        old = before["simulations"]["nexus"]
+        new = after["simulations"]["nexus"]
         self.assertEqual(len(new), NUM_SIMS + 2)
-        new_only = {"simulations": {"../configs/nexus.yml": {
+        new_only = {"simulations": {"nexus": {
             k: v for k, v in new.items() if k not in old}}}
         checked = 0
-        for _, _, rep_config in replicate_configs(new_only, self.out_dir):
+        for _, name, rep_config in replicate_configs(new_only, self.out_dir):
+            self.assertIn(name, ("nexus", "exp"))
             for path in data_paths(rep_config):
                 self.assertTrue(is_nexus(path), msg = path)
                 nchar, _ = read_nexus_matrix(path)
                 self.assertLessEqual(nchar, NEXUS_NUMBER_OF_LOCI)
                 checked += 1
         self.assertEqual(checked, 2 * 2 * 3)
+        for rep in new_only["simulations"]["nexus"].values():
+            for analysis in rep["analyses"].values():
+                self.assertEqual(len(analysis["chains"]), NUM_CHAINS)
 
 
 @requires_ecoevolity
@@ -1185,10 +1731,9 @@ class VetPriorRelaxTestCase(StudyTestCase):
 
     def setUp(self):
         self.temp_fs, self.base = self.make_study()
+        # Removed even if the rest of setUp fails
+        self.addCleanup(self.remove_study, self.temp_fs)
         self.out_dir = os.path.join(self.base, "vet")
-
-    def tearDown(self):
-        self.remove_study(self.temp_fs)
 
     def vet(self, *extra_args):
         return run_cli(vet_cli.main, [
@@ -1224,36 +1769,14 @@ class ArgumentValidationTestCase(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
     def test_prep_sims(self):
-        for opt in ("-s", "-r", "-p"):
+        # (The study file is never read: the arguments are rejected first)
+        for opt in ("-s", "-p"):
             with self.subTest(opt = opt):
-                self.assert_rejected(prep_cli.main,
-                    [opt, 0, "-c", self.config, self.config])
-
-    def prep_argv(self, *args):
-        return [*args, "-c", self.config, self.config]
-
-    def test_max_one_variable_site_per_locus_needs_loci(self):
-        self.assert_rejected(prep_cli.main,
-            self.prep_argv("--max-one-variable-site-per-locus"))
-        self.assert_rejected(prep_cli.main,
-            self.prep_argv("--max-one-variable-site-per-locus",
-                "--locus-size", 1))
-
-    def test_singleton_sample_probability_range(self):
-        for p in ("-0.1", "1.5", "2", "x", "nan", "inf"):
-            with self.subTest(p = p):
-                self.assert_rejected(prep_cli.main,
-                    self.prep_argv("--singleton-sample-probability", p))
-
-    def test_locus_size_must_be_positive(self):
-        for n in ("0", "-1", "1.5"):
-            with self.subTest(n = n):
-                self.assert_rejected(prep_cli.main,
-                    self.prep_argv("--locus-size", n))
+                self.assert_rejected(prep_cli.main, [opt, 0, self.config])
 
     def test_number_of_prior_draws_is_removed(self):
         self.assert_rejected(prep_cli.main,
-            self.prep_argv("--number-of-prior-draws", 10))
+            ["--number-of-prior-draws", 10, self.config])
 
     def test_analyze_sims(self):
         for opt in ("-p", "-a"):
@@ -1262,6 +1785,13 @@ class ArgumentValidationTestCase(unittest.TestCase):
 
     def test_sum_sims(self):
         self.assert_rejected(sum_cli.main, ["-p", 0, self.config])
+
+    def test_sum_sims_config_label_file_is_removed(self):
+        # The labels come from the study file
+        for opt in ("-l", "--config-label-file"):
+            with self.subTest(opt = opt):
+                self.assert_rejected(sum_cli.main,
+                    [opt, self.config, self.config])
 
     def test_vet_prior(self):
         for opt in ("-r", "-p"):
@@ -1274,7 +1804,8 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
     pyco-eco-prep-sims with `pycoevolity.ecoevolity.prepare_simulations`
     mocked (to record its arguments and return no simulations), so no
     programs are run. A fake (empty, executable) 'ecoevolity' is given with
-    -e.
+    -e. The study files are written in the temporary directory and refer to
+    the configs of test/data/ecoevolity/study.
     """
 
     def setUp(self):
@@ -1290,6 +1821,7 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
         os.chmod(exe, 0o755)
         self.out_dir = os.path.join(self.base, "out")
         self.json_path = os.path.join(self.out_dir, "simulation-data.json")
+        self.study_path = os.path.join(self.base, "study.yml")
         self.sim_config = os.path.join(STUDY_DIR, "configs", "nexus.yml")
         self.infer_configs = [
             os.path.join(STUDY_DIR, "configs", c)
@@ -1303,70 +1835,153 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
                 return_value = {}) as prep:
             run_cli(prep_cli.main, argv)
         self.assertEqual(prep.call_count, 1)
-        return prep.call_args.kwargs
+        return prep.call_args
 
-    def new_study(self, *extra_args):
+    @staticmethod
+    def call_arg(call, name, index):
+        """The argument `name` (positional `index`) of a mocked call."""
+        if name in call.kwargs:
+            return call.kwargs[name]
+        return call.args[index]
+
+    def passed_study(self, call):
+        """
+        The study passed to prepare_simulations, with its configs made
+        absolute (they may be relative to `working_dir`).
+        """
+        study = json.loads(json.dumps(self.call_arg(call, "study", 1)))
+        working_dir = self.call_arg(call, "working_dir", 3)
+        for e in study["simulations"] + study["analyses"]:
+            if not os.path.isabs(e["config"]):
+                self.assertIsNotNone(working_dir)
+                e["config"] = os.path.join(working_dir, e["config"])
+            e["config"] = os.path.normpath(os.path.abspath(e["config"]))
+        return study
+
+    def write_study_file(self, simco_options = None, number_of_chains = None,
+            burnin = None):
+        """
+        A study file with one simulation ('sim', nexus.yml, with
+        `simco_options`) and two analyses ('nexus', 'exp'), with configs
+        relative to the study file.
+        """
+        sim = {
+            "name": "sim",
+            "config": os.path.relpath(self.sim_config, self.base),
+        }
+        if simco_options is not None:
+            sim["simcoevolity_options"] = simco_options
+        study = {
+            "simulations": [sim],
+            "analyses": [
+                {"name": "nexus", "label": "Nexus",
+                    "config": os.path.relpath(self.infer_configs[0], self.base)},
+                {"name": "exp",
+                    "config": os.path.relpath(self.infer_configs[1], self.base)},
+            ],
+        }
+        if number_of_chains is not None:
+            study["number_of_chains"] = number_of_chains
+        if burnin is not None:
+            study["burnin"] = burnin
+        with open(self.study_path, "w") as f:
+            yaml.safe_dump(study, f, sort_keys = False)
+
+    def expected_study(self, options, number_of_chains = 2, burnin = 101,
+            relative_to = None):
+        """
+        The study of `write_study_file`, with configs relative to the
+        directory `relative_to` (absolute if None).
+        """
+        def path(p):
+            if relative_to is None:
+                return os.path.normpath(p)
+            return os.path.relpath(p, relative_to)
+        return {
+            "simulations": [{
+                "name": "sim",
+                "label": "sim",
+                "config": path(self.sim_config),
+                "simcoevolity_options": options,
+            }],
+            "analyses": [
+                {"name": "nexus", "label": "Nexus",
+                    "config": path(self.infer_configs[0]),
+                    "data": "as_simulated"},
+                {"name": "exp", "label": "exp",
+                    "config": path(self.infer_configs[1]),
+                    "data": "as_simulated"},
+            ],
+            "number_of_chains": number_of_chains,
+            "burnin": burnin,
+        }
+
+    def new_study(self, simco_options = None, extra_args = (), **kwargs):
+        self.write_study_file(simco_options, **kwargs)
         return self.run_prep([
             "-e", self.eco_dir,
-            "-c", self.sim_config,
             "--seed", 5,
             "-o", self.out_dir,
             *extra_args,
-            *self.infer_configs,
+            self.study_path,
         ])
 
     def read_json(self):
         with open(self.json_path) as f:
             return json.load(f)
 
-    def assert_simco_kwargs(self, kwargs, options):
-        for key, kwarg in SIMCO_KWARGS.items():
-            self.assertIn(kwarg, kwargs)
-            if options[key] is None:
-                self.assertIsNone(kwargs[kwarg], msg = kwarg)
-            else:
-                self.assertEqual(kwargs[kwarg], options[key], msg = kwarg)
-                self.assertEqual(type(kwargs[kwarg]), type(options[key]),
-                    msg = kwarg)
+    def assert_options(self, options, expected):
+        self.assertEqual(options, expected)
+        for key, value in expected.items():
+            if value is not None:
+                self.assertEqual(type(options[key]), type(value), msg = key)
 
     def test_defaults(self):
-        kwargs = self.new_study()
-        self.assert_simco_kwargs(kwargs, DEFAULT_SIMCO_OPTIONS)
+        call = self.new_study()
+        self.assertEqual(self.passed_study(call),
+            self.expected_study(DEFAULT_SIMCO_OPTIONS))
+        self.assertEqual(self.call_arg(call, "number_of_sims", 5), 100)
+        self.assertEqual(self.call_arg(call, "number_of_procs", 6), 4)
         d = self.read_json()
-        self.assertEqual(d["simcoevolity_options"], DEFAULT_SIMCO_OPTIONS)
-        self.assertNotIn("number_of_prior_draws", d)
+        self.assertEqual(d["study"], self.expected_study(DEFAULT_SIMCO_OPTIONS,
+            relative_to = self.out_dir))
+        self.assertEqual(d["seeds"], [5])
+        self.assertEqual(d["simulation_files_dir"], "simulation-files")
+        self.assertEqual(d["simulations"], {})
+        for key in ("simulation_configs", "inference_configs",
+                "number_of_chains", "burnin", "simcoevolity_options",
+                "number_of_prior_draws"):
+            self.assertNotIn(key, d)
 
     def test_each_option(self):
         cases = (
-            (["--singleton-sample-probability", "0.25"],
-                {"singleton_sample_probability": 0.25}),
-            (["--singleton-sample-probability", "0"],
-                {"singleton_sample_probability": 0.0}),
-            (["--singleton-sample-probability", "1"],
-                {"singleton_sample_probability": 1.0}),
-            (["--locus-size", "50"], {"locus_size": 50}),
-            (["--locus-size", "1"], {"locus_size": 1}),
-            (["--charsets"], {"charsets": True}),
-            (["--nexus"], {"nexus": True}),
-            (["--relax-constant-sites"], {"relax_constant_sites": True}),
-            (["--relax-missing-sites"], {"relax_missing_sites": True}),
-            (["--relax-triallelic-sites"], {"relax_triallelic_sites": True}),
-            (["--max-one-variable-site-per-locus", "--charsets"],
-                {"max_one_variable_site_per_locus": True, "charsets": True}),
-            (["--max-one-variable-site-per-locus", "--locus-size", "2"],
-                {"max_one_variable_site_per_locus": True, "locus_size": 2}),
+            {"singleton_sample_probability": 0.25},
+            {"singleton_sample_probability": 0.0},
+            {"singleton_sample_probability": 1.0},
+            {"locus_size": 50},
+            {"locus_size": 1},
+            {"charsets": True},
+            {"nexus": True},
+            {"relax_constant_sites": True},
+            {"relax_missing_sites": True},
+            {"relax_triallelic_sites": True},
+            {"max_one_variable_site_per_locus": True, "charsets": True},
+            {"max_one_variable_site_per_locus": True, "locus_size": 2},
         )
-        for args, changed in cases:
-            with self.subTest(args = args):
+        for changed in cases:
+            with self.subTest(options = changed):
                 if os.path.exists(self.json_path):
                     os.remove(self.json_path)
                 expected = dict(DEFAULT_SIMCO_OPTIONS)
                 expected.update(changed)
-                kwargs = self.new_study(*args)
-                self.assert_simco_kwargs(kwargs, expected)
+                call = self.new_study(changed)
+                study = self.passed_study(call)
+                self.assert_options(
+                    study["simulations"][0]["simcoevolity_options"], expected)
                 d = self.read_json()
-                self.assertEqual(d["simcoevolity_options"], expected)
-                self.assertNotIn("number_of_prior_draws", d)
+                self.assert_options(
+                    d["study"]["simulations"][0]["simcoevolity_options"],
+                    expected)
 
     def test_all_options(self):
         expected = {
@@ -1379,49 +1994,206 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
             "relax_missing_sites": True,
             "relax_triallelic_sites": True,
         }
-        kwargs = self.new_study(
-            "--singleton-sample-probability", "0.75",
-            "--locus-size", "100",
-            "--max-one-variable-site-per-locus",
-            "--charsets",
-            "--nexus",
-            "--relax-constant-sites",
-            "--relax-missing-sites",
-            "--relax-triallelic-sites",
-        )
-        self.assert_simco_kwargs(kwargs, expected)
+        call = self.new_study(expected, number_of_chains = 3, burnin = 7)
+        self.assertEqual(self.passed_study(call),
+            self.expected_study(expected, number_of_chains = 3, burnin = 7))
         d = self.read_json()
-        self.assertEqual(d["simcoevolity_options"], expected)
-        # The other settings are recorded as before
+        self.assertEqual(d["study"], self.expected_study(expected,
+            number_of_chains = 3, burnin = 7, relative_to = self.out_dir))
         self.assertEqual(d["seeds"], [5])
-        self.assertEqual(d["number_of_chains"], 2)
-        self.assertEqual(d["burnin"], 101)
         self.assertEqual(d["simulations"], {})
 
-    def make_previous_study(self, simco_options = "default",
-            simulations = None, **extra):
+    def test_run_options(self):
+        call = self.new_study(extra_args = ("-s", 7, "-p", 3))
+        self.assertEqual(self.call_arg(call, "number_of_sims", 5), 7)
+        self.assertEqual(self.call_arg(call, "number_of_procs", 6), 3)
+        self.assertEqual(
+            os.path.abspath(self.call_arg(call, "eco_exe_dir", 4)),
+            os.path.abspath(self.eco_dir))
+
+    def test_default_output_dir(self):
+        # As before the study file: the current directory
+        run_dir = os.path.join(self.base, "run")
+        os.mkdir(run_dir)
+        self.write_study_file()
+        cwd = os.getcwd()
+        os.chdir(run_dir)
+        try:
+            self.run_prep(["-e", self.eco_dir, "--seed", 5, self.study_path])
+        finally:
+            os.chdir(cwd)
+        with open(os.path.join(run_dir, "simulation-data.json")) as f:
+            d = json.load(f)
+        self.assertEqual(d["study"], self.expected_study(DEFAULT_SIMCO_OPTIONS,
+            relative_to = run_dir))
+
+    def same_config_study(self, b_data = None):
+        """
+        Two analyses of exp.yml: 'exp-one' (default data) and 'exp-two'
+        (`b_data`), of data simulated under nexus.yml (which keeps constant
+        sites).
+        """
+        b = {"name": "exp-two", "label": "B",
+            "config": os.path.relpath(self.infer_configs[1], self.base)}
+        if b_data is not None:
+            b["data"] = b_data
+        study = {
+            "simulations": [{"name": "s",
+                "config": os.path.relpath(self.sim_config, self.base)}],
+            "analyses": [
+                {"name": "exp-one", "label": "A",
+                    "config": os.path.relpath(self.infer_configs[1], self.base)},
+                b,
+            ],
+        }
+        with open(self.study_path, "w") as f:
+            yaml.safe_dump(study, f, sort_keys = False)
+
+    def test_same_config_in_two_analyses(self):
+        # With different data
+        self.same_config_study("variable_sites_only")
+        call = self.run_prep(["-e", self.eco_dir, "--seed", 5,
+            "-o", self.out_dir, self.study_path])
+        passed = self.passed_study(call)
+        self.assertEqual(
+            [(a["name"], a["config"], a["data"]) for a in passed["analyses"]],
+            [("exp-one", os.path.normpath(self.infer_configs[1]),
+                "as_simulated"),
+             ("exp-two", os.path.normpath(self.infer_configs[1]),
+                "variable_sites_only")])
+        d = self.read_json()
+        self.assertEqual(
+            [(a["name"], a["data"]) for a in d["study"]["analyses"]],
+            [("exp-one", "as_simulated"), ("exp-two", "variable_sites_only")])
+
+    def test_identical_analyses_are_error_and_nothing_is_written(self):
+        # The same config with the same data (allowed in round 1)
+        files_before = sorted(
+            os.path.join(p, f) for p, _, fs in os.walk(self.base) for f in fs)
+        for b_data in (None, "as_simulated"):
+            with self.subTest(b_data = b_data):
+                self.same_config_study(b_data)
+                with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
+                        return_value = {}) as prep:
+                    with self.assertRaises(errors.StudyFileError) as cm:
+                        run_cli(prep_cli.main, ["-e", self.eco_dir,
+                            "--seed", 5, "-o", self.out_dir,
+                            self.study_path])
+                msg = str(cm.exception)
+                self.assertIn(self.study_path, msg)
+                self.assertIn("exp-one", msg)
+                self.assertIn("exp-two", msg)
+                self.assertEqual(prep.call_count, 0)
+                self.assertFalse(os.path.exists(self.json_path))
+                files_after = sorted(
+                    os.path.join(p, f) for p, _, fs in os.walk(self.base)
+                    for f in fs)
+                self.assertEqual(files_after,
+                    sorted(files_before + [self.study_path]))
+
+    def write_removed_config(self):
+        """
+        A copy of nexus.yml (in the temporary directory) whose comparisons
+        have constant_sites_removed: true (its data paths do not exist,
+        which does not matter, since prepare_simulations is mocked).
+        """
+        with open(self.sim_config) as f:
+            text = f.read()
+        old = "    constant_sites_removed: false\n"
+        self.assertEqual(text.count(old), 1)
+        path = os.path.join(self.base, "removed.yml")
+        with open(path, "w") as f:
+            f.write(text.replace(old, "    constant_sites_removed: true\n"))
+        return path
+
+    def warning_study(self, sim_config):
+        """
+        One simulation ('removed-sim', `sim_config`) and two analyses:
+        'plain' (nexus.yml, as_simulated) and 'vso' (exp.yml,
+        variable_sites_only), different models.
+        """
+        study = {
+            "simulations": [{"name": "removed-sim",
+                "config": os.path.relpath(sim_config, self.base)}],
+            "analyses": [
+                {"name": "plain",
+                    "config": os.path.relpath(self.infer_configs[0], self.base)},
+                {"name": "vso", "data": "variable_sites_only",
+                    "config": os.path.relpath(self.infer_configs[1], self.base)},
+            ],
+        }
+        with open(self.study_path, "w") as f:
+            yaml.safe_dump(study, f, sort_keys = False)
+
+    def run_prep_with_stderr(self, argv):
+        """
+        Run prep-sims with prepare_simulations mocked; return (stderr, the
+        stderr written before prepare_simulations was called).
+        """
+        before = []
+        def fake_prepare(*args, **kwargs):
+            before.append(sys.stderr.getvalue())
+            return {}
+        with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
+                side_effect = fake_prepare) as prep:
+            _, err = run_cli(prep_cli.main, argv)
+        self.assertEqual(prep.call_count, 1)
+        return err, before[0]
+
+    def test_variable_sites_only_warning(self):
+        # The simulation's config removes the constant sites of every
+        # comparison, so 'vso' is the same as an as_simulated analysis
+        self.warning_study(self.write_removed_config())
+        err, before = self.run_prep_with_stderr(["-e", self.eco_dir,
+            "--seed", 5, "-o", self.out_dir, self.study_path])
+        warnings = [l for l in err.splitlines() if l.startswith("WARNING: ")]
+        self.assertEqual(len(warnings), 1, msg = err)
+        for s in ("removed-sim", "vso", "as_simulated"):
+            self.assertIn(s, warnings[0])
+        self.assertTrue(err.endswith("\n"))
+        # Written before simulating
+        self.assertIn(warnings[0], before)
+        # The study is prepared
+        self.assertEqual(
+            [a["data"] for a in self.read_json()["study"]["analyses"]],
+            ["as_simulated", "variable_sites_only"])
+
+    def test_no_warning_when_constant_sites_are_kept(self):
+        self.warning_study(self.sim_config)
+        err, _ = self.run_prep_with_stderr(["-e", self.eco_dir,
+            "--seed", 5, "-o", self.out_dir, self.study_path])
+        self.assertNotIn("WARNING", err)
+
+    def test_no_warning_with_append_to(self):
+        removed = self.write_removed_config()
+        self.warning_study(removed)
+        self.run_prep_with_stderr(["-e", self.eco_dir,
+            "--seed", 5, "-o", self.out_dir, self.study_path])
+        self.assertEqual(self.read_json()["study"]["simulations"][0]["config"],
+            os.path.relpath(removed, self.out_dir))
+        err, _ = self.run_prep_with_stderr(["-e", self.eco_dir,
+            "--seed", 6, "--append-to", self.json_path])
+        self.assertNotIn("WARNING", err)
+        self.assertEqual(self.read_json()["seeds"], [5, 6])
+
+    def make_previous_study(self, simco_options = None, simulations = None,
+            number_of_chains = 3, burnin = 7):
         """
         Write a hand-made simulation-data file (and empty simulation-files
         directory) as an earlier run would have.
         """
         os.makedirs(os.path.join(self.out_dir, "simulation-files"),
             exist_ok = True)
+        if simco_options is None:
+            simco_options = dict(DEFAULT_SIMCO_OPTIONS)
         d = {
+            "study": self.expected_study(simco_options,
+                number_of_chains = number_of_chains, burnin = burnin,
+                relative_to = self.out_dir),
             "seeds": [5],
-            "simulation_configs": [
-                os.path.relpath(self.sim_config, self.out_dir)],
-            "inference_configs": [
-                os.path.relpath(p, self.out_dir) for p in self.infer_configs],
-            "number_of_chains": 3,
-            "burnin": 7,
             "simulation_files_dir": "simulation-files",
             "simulations": simulations if simulations is not None else {},
         }
-        if simco_options == "default":
-            d["simcoevolity_options"] = dict(DEFAULT_SIMCO_OPTIONS)
-        elif simco_options is not None:
-            d["simcoevolity_options"] = simco_options
-        d.update(extra)
         with open(self.json_path, "w") as f:
             json.dump(d, f, indent = 4)
         return d
@@ -1434,7 +2206,7 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
             "--append-to", self.json_path,
         ])
 
-    def test_append_uses_recorded_options(self):
+    def test_append_uses_recorded_settings(self):
         options = {
             "singleton_sample_probability": 0.5,
             "locus_size": 20,
@@ -1445,132 +2217,149 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
             "relax_missing_sites": False,
             "relax_triallelic_sites": True,
         }
-        sims = new_format_simulations(
-            os.path.relpath(self.sim_config, self.out_dir))
-        self.make_previous_study(simco_options = options, simulations = sims)
-        kwargs = self.append("-s", 3, "-p", 2)
-        self.assert_simco_kwargs(kwargs, options)
-        self.assertEqual(kwargs["number_of_sims"], 3)
-        self.assertEqual(kwargs["number_of_procs"], 2)
-        self.assertEqual(kwargs["number_of_chains"], 3)
+        sims = new_format_simulations("sim", analysis_names = ("nexus", "exp"))
+        before = self.make_previous_study(simco_options = options,
+            simulations = sims)
+        # A study file that differs is not used
+        self.write_study_file()
+        call = self.append("-s", 3, "-p", 2)
+        self.assertEqual(self.passed_study(call),
+            self.expected_study(options, number_of_chains = 3, burnin = 7))
+        self.assertEqual(self.call_arg(call, "number_of_sims", 5), 3)
+        self.assertEqual(self.call_arg(call, "number_of_procs", 6), 2)
         d = self.read_json()
         self.assertEqual(d["seeds"], [5, 6])
-        self.assertEqual(d["simcoevolity_options"], options)
-        self.assertEqual(d["burnin"], 7)
+        self.assertEqual(d["study"], before["study"])
         # The previous simulations are kept as they were
         self.assertEqual(d["simulations"], sims)
 
-    # A file without "simcoevolity_options" (or with only some of the
-    # options) was written before the format of the simulation data changed
-    # (see OldFormatTestCase); the defaults are no longer filled in.
-
-    def assert_append_rejected(self, args, offending):
+    def assert_exit_2(self, argv, before_files = None):
         """
-        `offending`: for each offending option, the strings any one of which
-        names it in the error message.
+        Run prep-sims with `argv`, checking that it exits with status 2
+        without calling prepare_simulations or writing anything. Returns the
+        error message.
         """
-        self.make_previous_study()
-        with open(self.json_path) as f:
-            before = f.read()
-        sim_files_dir = os.path.join(self.out_dir, "simulation-files")
-        files_before = sorted(os.listdir(sim_files_dir))
-        out_files_before = sorted(os.listdir(self.out_dir))
+        files_before = sorted(
+            os.path.join(p, f) for p, _, fs in os.walk(self.base) for f in fs)
+        contents_before = {}
+        for path in files_before:
+            with open(path, "rb") as f:
+                contents_before[path] = f.read()
         err = io.StringIO()
         with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
                 return_value = {}) as prep:
             with contextlib.redirect_stderr(err), \
                     contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(SystemExit) as cm:
-                    prep_cli.main([str(a) for a in [
-                        "-e", self.eco_dir,
-                        "--seed", 6,
-                        *args,
-                        "--append-to", self.json_path,
-                    ]])
+                    prep_cli.main([str(a) for a in argv])
         self.assertEqual(cm.exception.code, 2)
         self.assertEqual(prep.call_count, 0)
-        msg = err.getvalue()
+        files_after = sorted(
+            os.path.join(p, f) for p, _, fs in os.walk(self.base) for f in fs)
+        self.assertEqual(files_after, files_before)
+        for path in files_after:
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), contents_before[path], msg = path)
+        return err.getvalue()
+
+    def test_study_file_or_append_to_is_required(self):
+        msg = self.assert_exit_2(["-e", self.eco_dir, "--seed", 5,
+            "-o", self.out_dir])
         self.assertIn("--append-to", msg)
-        for names in offending:
-            self.assertTrue(
-                any(re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", msg)
-                    for n in names),
-                msg = f"none of {names} in error message:\n{msg}")
-        with open(self.json_path) as f:
-            self.assertEqual(f.read(), before)
-        self.assertEqual(sorted(os.listdir(sim_files_dir)), files_before)
-        self.assertEqual(sorted(os.listdir(self.out_dir)), out_files_before)
-        return msg
 
-    def test_append_with_inference_configs_is_error(self):
-        self.assert_append_rejected(self.infer_configs,
-            [("ECOEVOLITY-CONFIG-PATH", "config_paths")])
+    def test_study_file_and_append_to_is_error(self):
+        self.make_previous_study()
+        self.write_study_file()
+        msg = self.assert_exit_2(["-e", self.eco_dir, "--seed", 6,
+            self.study_path, "--append-to", self.json_path])
+        self.assertIn("--append-to", msg)
 
-    def test_append_with_unused_options_is_error(self):
-        cases = (
-            (["-c", self.sim_config], ("-c", "--sim-config")),
-            (["--sim-config", self.sim_config], ("-c", "--sim-config")),
-            (["-r", 3], ("-r", "--number-of-chains")),
-            # The default value
-            (["-r", 2], ("-r", "--number-of-chains")),
-            (["--number-of-chains", 2], ("-r", "--number-of-chains")),
-            (["-b", 10], ("-b", "--burnin")),
-            # The default value
-            (["-b", 101], ("-b", "--burnin")),
-            (["-o", os.path.join(self.base, "new-out")],
-                ("-o", "--output-dir")),
+    def test_output_dir_with_append_to_is_error(self):
+        self.make_previous_study()
+        for opt in ("-o", "--output-dir"):
+            with self.subTest(opt = opt):
+                msg = self.assert_exit_2(["-e", self.eco_dir, "--seed", 6,
+                    opt, os.path.join(self.base, "new-out"),
+                    "--append-to", self.json_path])
+                self.assertIn("--append-to", msg)
+
+    def test_removed_options_are_errors(self):
+        self.write_study_file()
+        cases = [
+            ["-c", self.sim_config],
+            ["--sim-config", self.sim_config],
+            ["-r", 3],
+            ["--number-of-chains", 3],
+            ["-b", 10],
+            ["--burnin", 10],
+        ] + [[opt, *args] for opt, args in REMOVED_SIMCO_OPTION_ARGS.items()]
+        for args in cases:
+            with self.subTest(args = args):
+                self.assert_exit_2(["-e", self.eco_dir, "--seed", 5,
+                    "-o", self.out_dir, *args, self.study_path])
+        # Inference configs are no longer positional arguments
+        with self.subTest(args = "inference configs"):
+            self.assert_exit_2(["-e", self.eco_dir, "--seed", 5,
+                "-o", self.out_dir, self.study_path, *self.infer_configs])
+
+    def test_removed_options_with_append_to_are_errors(self):
+        self.make_previous_study()
+        for args in (["-r", 2], ["-b", 101], ["--nexus"],
+                ["-c", self.sim_config]):
+            with self.subTest(args = args):
+                self.assert_exit_2(["-e", self.eco_dir, "--seed", 6, *args,
+                    "--append-to", self.json_path])
+
+    def test_bad_study_file_is_error_and_nothing_is_written(self):
+        files_before = sorted(
+            os.path.join(p, f) for p, _, fs in os.walk(self.base) for f in fs)
+        bad_studies = (
+            # Unknown key
+            {"simulations": [{"name": "s", "config":
+                os.path.relpath(self.sim_config, self.base), "nexsu": True}],
+             "analyses": [{"name": "a", "config":
+                os.path.relpath(self.infer_configs[1], self.base)}]},
+            # Missing config file
+            {"simulations": [{"name": "s", "config": "no-such-config.yml"}],
+             "analyses": [{"name": "a", "config":
+                os.path.relpath(self.infer_configs[1], self.base)}]},
         )
-        for args, names in cases:
-            with self.subTest(args = args):
-                self.assert_append_rejected(args, [names])
-                shutil.rmtree(self.out_dir)
-
-    def test_append_with_simcoevolity_options_is_error(self):
-        for opt, opt_args in SIMCO_OPTION_ARGS.items():
-            with self.subTest(option = opt):
-                self.assert_append_rejected([opt, *opt_args], [(opt,)])
-                shutil.rmtree(self.out_dir)
-        # Values equal to the defaults are rejected too
-        for args in (["--singleton-sample-probability", "1"],
-                ["--locus-size", "1"]):
-            with self.subTest(args = args):
-                self.assert_append_rejected(args, [(args[0],)])
-                shutil.rmtree(self.out_dir)
-
-    def test_append_with_several_unused_options_names_all(self):
-        self.assert_append_rejected(
-            [
-                "-r", 2,
-                "-b", 3,
-                "--nexus",
-                "--locus-size", 4,
-                "-c", self.sim_config,
-                *self.infer_configs,
-            ],
-            [
-                ("-r", "--number-of-chains"),
-                ("-b", "--burnin"),
-                ("--nexus",),
-                ("--locus-size",),
-                ("-c", "--sim-config"),
-                ("ECOEVOLITY-CONFIG-PATH", "config_paths"),
-            ])
+        for study in bad_studies:
+            with self.subTest(study = study):
+                with open(self.study_path, "w") as f:
+                    yaml.safe_dump(study, f, sort_keys = False)
+                with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
+                        return_value = {}) as prep:
+                    with self.assertRaises(errors.StudyFileError) as cm:
+                        run_cli(prep_cli.main, ["-e", self.eco_dir,
+                            "--seed", 5, "-o", self.out_dir,
+                            self.study_path])
+                self.assertIn(self.study_path, str(cm.exception))
+                self.assertEqual(prep.call_count, 0)
+                self.assertFalse(os.path.exists(self.json_path))
+                files_after = sorted(
+                    os.path.join(p, f) for p, _, fs in os.walk(self.base)
+                    for f in fs)
+                self.assertEqual(files_after,
+                    sorted(files_before + [self.study_path]))
 
     def test_append_allowed_options(self):
         self.make_previous_study()
-        kwargs = self.append(
+        call = self.append(
             "-s", 7,
             "-p", 3,
             "--number-of-sims", 7,
             "--number-of-procs", 3,
             "--ecoevolity-dir", self.eco_dir,
         )
-        self.assertEqual(kwargs["number_of_sims"], 7)
-        self.assertEqual(kwargs["number_of_procs"], 3)
-        self.assertEqual(kwargs["eco_exe_dir"], self.eco_dir)
+        self.assertEqual(self.call_arg(call, "number_of_sims", 5), 7)
+        self.assertEqual(self.call_arg(call, "number_of_procs", 6), 3)
+        self.assertEqual(
+            os.path.abspath(self.call_arg(call, "eco_exe_dir", 4)),
+            os.path.abspath(self.eco_dir))
         self.assertEqual(self.read_json()["seeds"], [5, 6])
 
-    def test_help_shows_defaults(self):
+    def test_help(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(io.StringIO()):
@@ -1579,8 +2368,7 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
         self.assertEqual(cm.exception.code, 0)
         help_text = out.getvalue()
         # The help of each option, from its line to the next option's
-        for opt, default in (("-s", "100"), ("-r", "2"), ("-p", "4"),
-                ("-b", "101")):
+        for opt, default in (("-s", "100"), ("-p", "4")):
             with self.subTest(option = opt):
                 m = re.search(
                     r"^  " + re.escape(opt) + r"[ ,].*?(?=^  -|^\S|\Z)",
@@ -1593,8 +2381,14 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
                 # in after parsing
                 self.assertNotIn("default: None", block)
         self.assertNotIn("--number-of-prior-draws", help_text)
-        for opt in SIMCO_OPTION_ARGS:
-            self.assertIn(opt, help_text)
+        for opt in [*REMOVED_SIMCO_OPTION_ARGS, "--sim-config",
+                "--number-of-chains", "--burnin"]:
+            self.assertNotIn(opt, help_text)
+        # The study file is explained, with a pointer to its documentation
+        # page (docs/study-file.qmd); the text may be wrapped anywhere
+        flat = re.sub(r"\s+", " ", help_text).lower()
+        self.assertIn("study file", flat)
+        self.assertIn("study-file", re.sub(r"\s+", "", help_text).lower())
 
     def test_vet_prior_relax_options(self):
         class Stop(Exception):
@@ -1633,13 +2427,11 @@ class PrepSimsOptionsTestCase(unittest.TestCase):
 
 class OldFormatTestCase(unittest.TestCase):
     """
-    Simulation-data files written before the numbers of variable sites were
-    recorded with their population labels (each replicate has
-    "numbers_of_variable_sites") are rejected by pyco-eco-analyze-sims,
-    pyco-eco-sum-sims, and pyco-eco-prep-sims --append-to before anything is
-    run or written. A fake (exits with 1) 'ecoevolity' is given with -e; the
-    functions that would run programs are mocked to check they are not
-    called.
+    Simulation-data files written before the study file (without "study")
+    are rejected by pyco-eco-analyze-sims, pyco-eco-sum-sims, and
+    pyco-eco-prep-sims --append-to before anything is run or written. A fake
+    (exits with 1) 'ecoevolity' is given with -e; the functions that would
+    run programs are mocked to check they are not called.
     """
 
     def setUp(self):
@@ -1661,23 +2453,11 @@ class OldFormatTestCase(unittest.TestCase):
     def tearDown(self):
         StudyTestCase.remove_study(self.temp_fs)
 
-    def write_old_study(self, with_simco_options = True):
-        sim_config = os.path.relpath(
-            os.path.join(STUDY_DIR, "configs", "nexus.yml"), self.out_dir)
-        infer_configs = [os.path.relpath(
-            os.path.join(STUDY_DIR, "configs", c), self.out_dir)
-            for c in ("nexus.yml", "exp.yml")]
-        d = {
-            "seeds": [5],
-            "simulation_configs": [sim_config],
-            "inference_configs": infer_configs,
-            "number_of_chains": 2,
-            "burnin": 7,
-            "simulation_files_dir": "simulation-files",
-            "simulations": old_format_simulations(sim_config),
-        }
-        if with_simco_options:
-            d["simcoevolity_options"] = dict(DEFAULT_SIMCO_OPTIONS)
+    def rel_config(self, name):
+        return os.path.relpath(os.path.join(STUDY_DIR, "configs", name),
+            self.out_dir)
+
+    def write_json(self, d):
         # Not indented as the tools write it, so a rewrite would show
         with open(self.json_path, "w") as f:
             json.dump(d, f)
@@ -1686,6 +2466,64 @@ class OldFormatTestCase(unittest.TestCase):
         self.files_before = {
             d: sorted(os.listdir(d))
                 for d in (self.out_dir, self.sim_files_dir)}
+
+    def write_old_study(self, version = "labels"):
+        """
+        version "labels": as written before the study file (with the
+        variable sites of each data set recorded with labels); "counts": as
+        written before that (numbers of variable sites, no simcoevolity
+        options).
+        """
+        sim_config = self.rel_config("nexus.yml")
+        infer_configs = [self.rel_config(c) for c in ("nexus.yml", "exp.yml")]
+        d = {
+            "seeds": [5],
+            "simulation_configs": [sim_config],
+            "inference_configs": infer_configs,
+            "number_of_chains": 2,
+            "burnin": 7,
+            "simulation_files_dir": "simulation-files",
+        }
+        if version == "labels":
+            d["simcoevolity_options"] = dict(DEFAULT_SIMCO_OPTIONS)
+            d["simulations"] = old_format_simulations(sim_config,
+                infer_configs, variable_sites = (
+                    [{"population_labels": ["c1sp1", "c1sp2"],
+                      "number_of_variable_sites": 76},
+                     {"population_labels": ["c2sp1", "c2sp2"],
+                      "number_of_variable_sites": 77},
+                     {"population_labels": ["c3sp1", "c3sp2"],
+                      "number_of_variable_sites": 82}],
+                    None))
+        else:
+            d["simulations"] = old_format_simulations(sim_config,
+                infer_configs,
+                variable_sites_key = "numbers_of_variable_sites",
+                variable_sites = ([76, 77, 82], None))
+        self.write_json(d)
+
+    def write_new_study(self):
+        d = {
+            "study": {
+                "simulations": [{
+                    "name": "sim",
+                    "label": "sim",
+                    "config": self.rel_config("nexus.yml"),
+                    "simcoevolity_options": dict(DEFAULT_SIMCO_OPTIONS),
+                }],
+                "analyses": [
+                    {"name": n, "label": n, "config": self.rel_config(c),
+                        "data": "as_simulated"}
+                    for n, c in (("nexus", "nexus.yml"), ("exp", "exp.yml"))],
+                "number_of_chains": 2,
+                "burnin": 7,
+            },
+            "seeds": [5],
+            "simulation_files_dir": "simulation-files",
+            "simulations": hand_made_simulations("sim",
+                analysis_names = ("nexus", "exp")),
+        }
+        self.write_json(d)
 
     def assert_rejected(self, main, argv):
         out, err = io.StringIO(), io.StringIO()
@@ -1702,22 +2540,26 @@ class OldFormatTestCase(unittest.TestCase):
         return msg
 
     def test_analyze_sims(self):
-        self.write_old_study()
-        with mock.patch("pycoevolity.ecoevolity.run_analyses_on_sims",
-                    return_value = 0) as run_analyses, \
-                mock.patch("pycoevolity.ecoevolity.run_ecoevolity") as run_eco:
-            self.assert_rejected(analyze_cli.main,
-                ["-e", self.eco_dir, "-p", 1, self.json_path])
-        self.assertEqual(run_analyses.call_count, 0)
-        self.assertEqual(run_eco.call_count, 0)
+        for version in ("labels", "counts"):
+            with self.subTest(version = version):
+                self.write_old_study(version)
+                with mock.patch("pycoevolity.ecoevolity.run_analyses_on_sims",
+                            return_value = 0) as run_analyses, \
+                        mock.patch("pycoevolity.ecoevolity.run_ecoevolity") as run_eco:
+                    self.assert_rejected(analyze_cli.main,
+                        ["-e", self.eco_dir, "-p", 1, self.json_path])
+                self.assertEqual(run_analyses.call_count, 0)
+                self.assertEqual(run_eco.call_count, 0)
 
     def test_sum_sims(self):
-        self.write_old_study()
-        with mock.patch("pycoevolity.ecoevolity.parse_sim_rep_results") as parse:
-            self.assert_rejected(sum_cli.main, ["-p", 1, self.json_path])
-        self.assertEqual(parse.call_count, 0)
-        self.assertFalse(os.path.exists(
-            os.path.join(self.out_dir, "results-summary.tsv.gz")))
+        for version in ("labels", "counts"):
+            with self.subTest(version = version):
+                self.write_old_study(version)
+                with mock.patch("pycoevolity.ecoevolity.parse_sim_rep_results") as parse:
+                    self.assert_rejected(sum_cli.main, ["-p", 1, self.json_path])
+                self.assertEqual(parse.call_count, 0)
+                self.assertFalse(os.path.exists(
+                    os.path.join(self.out_dir, "results-summary.tsv.gz")))
 
     def test_parse_sim_results(self):
         self.write_old_study()
@@ -1727,9 +2569,9 @@ class OldFormatTestCase(unittest.TestCase):
         self.assertIn("pyco-eco-prep-sims", str(cm.exception))
 
     def test_prep_sims_append_to(self):
-        for with_simco_options in (True, False):
-            with self.subTest(with_simco_options = with_simco_options):
-                self.write_old_study(with_simco_options = with_simco_options)
+        for version in ("labels", "counts"):
+            with self.subTest(version = version):
+                self.write_old_study(version)
                 with mock.patch("pycoevolity.ecoevolity.prepare_simulations",
                         return_value = {}) as prep:
                     self.assert_rejected(prep_cli.main, [
@@ -1741,20 +2583,43 @@ class OldFormatTestCase(unittest.TestCase):
                 self.assertEqual(prep.call_count, 0)
 
     def test_new_format_is_accepted_by_analyze_sims(self):
-        # The same file in the new format gets to running the analyses
-        self.write_old_study()
-        with open(self.json_path) as f:
-            d = json.load(f)
-        sim_config = d["simulation_configs"][0]
-        d["simulations"] = hand_made_simulations(sim_config,
-            infer_configs = d["inference_configs"])
-        with open(self.json_path, "w") as f:
-            json.dump(d, f)
+        # A file in the new format gets to running the analyses
+        self.write_new_study()
         with mock.patch("pycoevolity.ecoevolity.run_analyses_on_sims",
                 return_value = 0) as run_analyses:
             run_cli(analyze_cli.main,
                 ["-e", self.eco_dir, "-p", 1, self.json_path])
         self.assertEqual(run_analyses.call_count, 1)
+
+    def test_analyze_sims_passes_data_treatments(self):
+        # The data treatments of the study's analyses (an entry without
+        # "data" is as_simulated)
+        self.write_new_study()
+        d = json.loads(self.json_before)
+        d["study"]["analyses"] = [
+            {"name": "nexus", "label": "nexus",
+                "config": self.rel_config("nexus.yml"),
+                "data": "variable_sites_only"},
+            {"name": "exp", "label": "exp",
+                "config": self.rel_config("exp.yml")},
+            {"name": "one", "label": "one",
+                "config": self.rel_config("exp.yml"),
+                "data": "one_snp_per_locus"},
+        ]
+        self.write_json(d)
+        with mock.patch("pycoevolity.ecoevolity.run_analyses_on_sims",
+                return_value = 0) as run_analyses:
+            run_cli(analyze_cli.main,
+                ["-e", self.eco_dir, "-p", 1, self.json_path])
+        self.assertEqual(run_analyses.call_count, 1)
+        kwargs = run_analyses.call_args.kwargs
+        self.assertEqual(kwargs["data_treatments"], {
+            "nexus": "variable_sites_only",
+            "exp": "as_simulated",
+            "one": "one_snp_per_locus",
+        })
+        # The relax option for the other chains is unchanged
+        self.assertFalse(kwargs.get("relax_constant_sites", False))
 
 
 class ViolinGridTitleTestCase(unittest.TestCase):

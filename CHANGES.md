@@ -18,40 +18,67 @@ Changes
         table with `--table`.
 -   Adding command-line tools for running and summarizing simulation-based
     analyses with ecoevolity:
-    -   `pyco-eco-prep-sims`: simulates data sets with simcoevolity under one
-        or more ecoevolity configs and writes a JSON simulation-data file that
-        records the simulations and the analyses to run on them
-        (`--append-to` adds simulations to an existing study). The configs'
-        data files can be YAML allele-count files or NEXUS alignments, and
-        the comparisons of the inference configs are matched to those of
-        the simulation configs by their population labels (as reported by
-        `ecoevolity --dry-run`, which also checks the configs and data
-        before anything is simulated), so inference configs can list their
-        comparisons in any order. simcoevolity's options
-        (`--singleton-sample-probability`, `--locus-size`,
-        `--max-one-variable-site-per-locus`, `--charsets`, `--nexus`, and
-        the `--relax-*` options) are recorded in the JSON file and reused
-        with `--append-to`; with `--append-to`, giving an option it does not
-        use is an error. If simulating fails, the files it wrote are removed
-        and the JSON file is not changed.
+    -   `pyco-eco-prep-sims`: simulates data sets with simcoevolity for a
+        simulation study defined by a YAML study file, and writes a JSON
+        simulation-data file that records the study's settings, the
+        simulations, and the analyses to run on them. The study file lists
+        the simulations (each with a name, an optional label, an ecoevolity
+        config, and simcoevolity options: `singleton_sample_probability`,
+        `locus_size`, `max_one_variable_site_per_locus`, `charsets`,
+        `nexus`, and the `relax_*` options) and the analyses (each with a
+        name, an optional label, an ecoevolity config, and the data to
+        analyze), and sets the number of chains per analysis and the
+        burn-in; every analysis is run on every simulated data set. An
+        analysis's `data` is `as_simulated` (the default; the simulated
+        data as they are), `one_snp_per_locus` (a copy of each simulated
+        NEXUS file with one randomly chosen variable site per locus, shared
+        by every such analysis of a data set and chosen with a seed recorded
+        in the JSON file, analyzed with `constant_sites_removed: true`), or
+        `variable_sites_only` (the simulated data analyzed with
+        `constant_sites_removed: true`, so ecoevolity removes the constant
+        sites and corrects for doing so); for example, to compare analyzing
+        all the sites of linked loci with analyzing one SNP per locus. The
+        study file is checked before anything is simulated (unknown keys,
+        types, unique names and labels, existing configs, simcoevolity
+        options that cannot be used with configs that remove constant sites,
+        `one_snp_per_locus` analyses with simulations that do not simulate
+        loci in NEXUS files, and analyses that are identical for every
+        simulation), a warning is printed when a `variable_sites_only`
+        analysis is the same as an `as_simulated` one for a simulation
+        (whose config removes constant sites from every comparison), and its
+        format is described on the documentation website. The configs' data files can be YAML
+        allele-count files or NEXUS alignments, and the comparisons of the
+        analyses' configs are matched to those of the simulations' configs
+        by their population labels (as reported by `ecoevolity --dry-run`,
+        which also checks the configs and data before anything is
+        simulated), so configs can list their comparisons in any order.
+        `--append-to` adds simulations to an existing study using the
+        settings recorded in the JSON file (the study file is not needed).
+        If simulating fails, the files it wrote are removed and the JSON
+        file is not changed.
     -   `pyco-eco-analyze-sims`: runs ecoevolity MCMC chains on the simulated
         data sets in parallel, with a per-chain timeout (0 means none) and
         retries. Ctrl-C (or SIGTERM) stops it promptly, killing the running
         chains and recording the ones that finished in the JSON file, so a
         rerun only runs the rest. The JSON file is written atomically. The
-        numbers of variable sites of each simulated data set are recorded
-        with the population labels of their comparisons.
+        chains of `variable_sites_only` analyses are run with
+        `--relax-constant-sites`. The
+        numbers of variable sites of each analysis of a simulated data set
+        are recorded with the population labels of their comparisons.
     -   `pyco-eco-sum-sims`: summarizes the results into a
-        `results-summary.tsv.gz` table, with options for the credible-interval
-        percentage, the model distance (partition distance, VI, or ARI),
-        config labels, and event times in coalescent units. The table
-        includes the numbers of models and numbers of events tied for the
-        highest posterior probability (`number_of_map_models`,
-        `number_of_map_num_events`).
+        `results-summary.tsv.gz` table with one row per analysis of each
+        simulated data set, whose `simulation` and `analysis` columns hold
+        the labels of the simulations and analyses from the study file, with
+        options for the credible-interval percentage, the model distance
+        (partition distance, VI, or ARI), and event times in coalescent
+        units. The table includes the numbers of models and numbers of
+        events tied for the highest posterior probability
+        (`number_of_map_models`, `number_of_map_num_events`).
     -   `pyco-eco-viz-sims`: plots grids of true versus estimated values,
-        number-of-events results, and violin plots from the summary table,
-        with options for highlighting poor MCMC mixing (PSRF and ESS) and
-        styling plots.
+        number-of-events results, and violin plots from the summary table
+        (with a row per simulation and a column per analysis, ordered and
+        compared by their labels), with options for highlighting poor MCMC
+        mixing (PSRF and ESS) and styling plots.
     -   `pyco-eco-vet-prior`: samples from the prior with ecoevolity and plots
         the samples against the expected prior distributions (CDF, Q-Q, and
         number-of-events plots) to check prior sampling. Priors it cannot
@@ -100,9 +127,9 @@ Changes
     `include_time_in_coal_units = True`) are now scaled by the mean of the
     sizes of the descendant populations of each comparison, rather than the
     size of the first population only.
--   Adding new library modules `ecoevolity`, `ecoevolity_config`,
-    `plotting`, `interop`, `rng_utils`, and `math_utils`, and new argparse
-    validators and help formatters to `argparse_utils`.
+-   Adding new library modules `ecoevolity`, `ecoevolity_config`, `sim_study`,
+    `sim_nexus`, `plotting`, `interop`, `rng_utils`, and `math_utils`, and
+    new argparse validators and help formatters to `argparse_utils`.
 -   New package dependencies: matplotlib (>= 3.10), numpy, scipy, seaborn,
     scikit-learn, pandas, and pyyaml.
 -   Python 3.11 or newer is now required (scipy >= 1.16 requires it).

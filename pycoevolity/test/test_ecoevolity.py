@@ -794,12 +794,15 @@ class GetComparisonMapTestCase(unittest.TestCase):
 
 class CreateSimConfigsTestCase(PycoevolityTestCase):
     """
-    create_sim_configs writes a copy of each inference config next to the
-    simulation config, named '<sim config name>-<inference config name>.yml',
+    create_sim_configs writes, for each analysis (name, inference config,
+    data treatment), a copy of the inference config next to the simulation
+    config, named '<sim config path without .yml>-<analysis name>.yml',
     with each comparison's data path and data-format settings taken from the
-    simulation comparison that `comparison_maps` maps it to. The simulated
-    files' names ('x.nex', 'y.nex') do not match the inference configs' data
-    files ('a.yml', 'b.yml').
+    simulation comparison that `comparison_maps` maps it to (then, for
+    variable_sites_only and one_snp_per_locus, constant_sites_removed set to
+    true, and for one_snp_per_locus the path of the copy with one SNP per
+    locus). The simulated files' names ('x.nex', 'y.nex') do not match the
+    inference configs' data files ('a.yml', 'b.yml').
     """
 
     def setUp(self):
@@ -856,22 +859,28 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
                 self.register_file(os.path.join(path, f))
         self.tear_down()
 
-    def check_config(self, path, event_time_prior, expected_comps):
+    def check_config(self, path, event_time_prior, expected_comps,
+            constant_sites_removed = None):
         """
         expected_comps: (simulated file, settings flag, delimiter, ploidy)
-        for each comparison of the written config.
+        for each comparison of the written config. The expected
+        constant_sites_removed of each comparison is its settings flag,
+        unless given (one per comparison) in `constant_sites_removed`.
         """
+        if constant_sites_removed is None:
+            constant_sites_removed = [flag for _, flag, _, _ in expected_comps]
         c = eco_config.get_yaml_config(path)
         self.assertEqual(c["event_time_prior"], event_time_prior)
         self.assertEqual(len(c["comparisons"]), len(expected_comps))
-        for comp, (name, flag, delim, ploidy) in zip(
-                (x["comparison"] for x in c["comparisons"]), expected_comps):
+        for comp, (name, flag, delim, ploidy), removed in zip(
+                (x["comparison"] for x in c["comparisons"]), expected_comps,
+                constant_sites_removed):
             self.assertEqual(comp["path"], f"seed-1-simcoevolity-sim-0-{name}")
             self.assertEqual(comp["genotypes_are_diploid"], flag)
             self.assertEqual(comp["markers_are_dominant"], False)
             self.assertEqual(comp["population_name_delimiter"], delim)
             self.assertEqual(comp["population_name_is_prefix"], True)
-            self.assertEqual(comp["constant_sites_removed"], flag)
+            self.assertEqual(comp["constant_sites_removed"], removed)
             # Modeling settings come from the inference config
             self.assertEqual(comp["ploidy"], ploidy)
             self.assertEqual(comp["equal_population_sizes"], False)
@@ -881,11 +890,29 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
     def test_create_sim_configs(self):
         # infer.yml: b.yml matches y.nex (sim comparison 1) and a.yml
         # matches x.nex (sim comparison 0)
-        ret = ecoevolity.create_sim_configs(self.sim_path, [self.infer_path],
+        ret = ecoevolity.create_sim_configs(self.sim_path,
+            [("infer", self.infer_path, "as_simulated")],
             comparison_maps = [{0: 1, 1: 0}])
         expected_path = os.path.join(self.sim_dir,
             "seed-1-simcoevolity-sim-0-config-infer.yml")
-        self.assertEqual(ret, [(expected_path, self.infer_path)])
+        self.assertEqual(ret, [(expected_path, "infer")])
+        self.check_config(expected_path,
+            self.infer_config["event_time_prior"], (
+                ("y.nex", False, "_", 1),
+                ("x.nex", True, " ", 2),
+            ))
+
+    def test_named_by_analysis_not_config(self):
+        # The replicate config is named after the analysis, not the
+        # inference config's file
+        ret = ecoevolity.create_sim_configs(self.sim_path,
+            [("fixed-mean", self.infer_path, "as_simulated")],
+            comparison_maps = [{0: 1, 1: 0}])
+        expected_path = os.path.join(self.sim_dir,
+            "seed-1-simcoevolity-sim-0-config-fixed-mean.yml")
+        self.assertEqual(ret, [(expected_path, "fixed-mean")])
+        self.assertFalse(os.path.exists(os.path.join(self.sim_dir,
+            "seed-1-simcoevolity-sim-0-config-infer.yml")))
         self.check_config(expected_path,
             self.infer_config["event_time_prior"], (
                 ("y.nex", False, "_", 1),
@@ -894,7 +921,8 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
 
     def test_maps_are_used_not_file_names(self):
         # The opposite matching (by map) from test_create_sim_configs
-        ecoevolity.create_sim_configs(self.sim_path, [self.infer_path],
+        ecoevolity.create_sim_configs(self.sim_path,
+            [("infer", self.infer_path, "as_simulated")],
             comparison_maps = [{0: 0, 1: 1}])
         self.check_config(
             os.path.join(self.sim_dir,
@@ -906,15 +934,16 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
 
     def test_two_inference_configs(self):
         ret = ecoevolity.create_sim_configs(self.sim_path,
-            [self.infer_path, self.infer2_path],
+            [("infer", self.infer_path, "as_simulated"),
+             ("infer2", self.infer2_path, "as_simulated")],
             comparison_maps = [{0: 1, 1: 0}, {0: 0, 1: 1}])
         expected1 = os.path.join(self.sim_dir,
             "seed-1-simcoevolity-sim-0-config-infer.yml")
         expected2 = os.path.join(self.sim_dir,
             "seed-1-simcoevolity-sim-0-config-infer2.yml")
         self.assertEqual(ret, [
-            (expected1, self.infer_path),
-            (expected2, self.infer2_path),
+            (expected1, "infer"),
+            (expected2, "infer2"),
         ])
         self.check_config(expected1,
             self.infer_config["event_time_prior"], (
@@ -926,6 +955,110 @@ class CreateSimConfigsTestCase(PycoevolityTestCase):
                 ("x.nex", True, " ", 2),
                 ("y.nex", False, "_", 1),
             ))
+
+    def test_same_inference_config_in_two_analyses(self):
+        # Two analyses of the same config (with different data) get their
+        # own replicate configs
+        ret = ecoevolity.create_sim_configs(self.sim_path,
+            [("a", self.infer_path, "as_simulated"),
+             ("b", self.infer_path, "variable_sites_only")],
+            comparison_maps = [{0: 1, 1: 0}, {0: 1, 1: 0}])
+        expected = [
+            (os.path.join(self.sim_dir,
+                f"seed-1-simcoevolity-sim-0-config-{n}.yml"), n)
+            for n in ("a", "b")]
+        self.assertEqual(ret, expected)
+        self.check_config(expected[0][0],
+            self.infer_config["event_time_prior"], (
+                ("y.nex", False, "_", 1),
+                ("x.nex", True, " ", 2),
+            ))
+        self.check_config(expected[1][0],
+            self.infer_config["event_time_prior"], (
+                ("y.nex", False, "_", 1),
+                ("x.nex", True, " ", 2),
+            ), constant_sites_removed = (True, True))
+
+    # For each data treatment, the (path, constant_sites_removed) of each
+    # comparison of the replicate config of infer.yml with the map
+    # {0: 1, 1: 0} (comparison 0 of infer.yml is y.nex, whose
+    # constant_sites_removed is false in the simulation config; comparison
+    # 1 is x.nex, true), by hand
+    TREATMENTS = {
+        "as_simulated": (
+            ("seed-1-simcoevolity-sim-0-y.nex", False),
+            ("seed-1-simcoevolity-sim-0-x.nex", True),
+        ),
+        "variable_sites_only": (
+            ("seed-1-simcoevolity-sim-0-y.nex", True),
+            ("seed-1-simcoevolity-sim-0-x.nex", True),
+        ),
+        "one_snp_per_locus": (
+            ("seed-1-simcoevolity-sim-0-y-one-snp-per-locus.nex", True),
+            ("seed-1-simcoevolity-sim-0-x-one-snp-per-locus.nex", True),
+        ),
+    }
+
+    def check_treatment(self, path, data):
+        c = eco_config.get_yaml_config(path)
+        comps = [x["comparison"] for x in c["comparisons"]]
+        self.assertEqual(
+            [(comp["path"], comp["constant_sites_removed"]) for comp in comps],
+            [tuple(x) for x in self.TREATMENTS[data]],
+            msg = data)
+        # The other data settings are copied as for as_simulated, and the
+        # modeling settings come from the inference config
+        self.assertEqual(
+            [(comp["genotypes_are_diploid"],
+              comp["population_name_delimiter"],
+              comp["markers_are_dominant"],
+              comp["population_name_is_prefix"],
+              comp["ploidy"]) for comp in comps],
+            [(False, "_", False, True, 1), (True, " ", False, True, 2)],
+            msg = data)
+        self.assertEqual(c["event_time_prior"],
+            self.infer_config["event_time_prior"])
+
+    def test_each_data_treatment(self):
+        for data in self.TREATMENTS:
+            with self.subTest(data = data):
+                ret = ecoevolity.create_sim_configs(self.sim_path,
+                    [(f"an-{data}", self.infer_path, data)],
+                    comparison_maps = [{0: 1, 1: 0}])
+                path = os.path.join(self.sim_dir,
+                    f"seed-1-simcoevolity-sim-0-config-an-{data}.yml")
+                self.assertEqual(ret, [(path, f"an-{data}")])
+                self.check_treatment(path, data)
+
+    def test_data_treatments_in_one_call(self):
+        names = {"as_simulated": "plain", "variable_sites_only": "vso",
+            "one_snp_per_locus": "one-snp"}
+        analyses = [(names[d], self.infer_path, d) for d in (
+            "one_snp_per_locus", "as_simulated", "variable_sites_only")]
+        ret = ecoevolity.create_sim_configs(self.sim_path, analyses,
+            comparison_maps = [{0: 1, 1: 0}] * 3)
+        self.assertEqual([n for _, n in ret], ["one-snp", "plain", "vso"])
+        for data, name in names.items():
+            path = os.path.join(self.sim_dir,
+                f"seed-1-simcoevolity-sim-0-config-{name}.yml")
+            self.assertIn((path, name), ret)
+            self.check_treatment(path, data)
+
+    def test_one_snp_per_locus_path_is_not_made_absolute(self):
+        # The path as written in the simulation config (here with a
+        # directory), transformed
+        c = eco_config.get_yaml_config(self.sim_path)
+        c["comparisons"][0]["comparison"]["path"] = "sub.d/x.nex"
+        eco_config.write_yaml_config(c, self.sim_path)
+        ecoevolity.create_sim_configs(self.sim_path,
+            [("one", self.infer_path, "one_snp_per_locus")],
+            comparison_maps = [{0: 0, 1: 1}])
+        out = eco_config.get_yaml_config(os.path.join(self.sim_dir,
+            "seed-1-simcoevolity-sim-0-config-one.yml"))
+        self.assertEqual(
+            [x["comparison"]["path"] for x in out["comparisons"]],
+            ["sub.d/x-one-snp-per-locus.nex",
+             "seed-1-simcoevolity-sim-0-y-one-snp-per-locus.nex"])
 
 
 class RunSimcoevolityCommandTestCase(PycoevolityTestCase):
@@ -953,7 +1086,7 @@ class RunSimcoevolityCommandTestCase(PycoevolityTestCase):
             with self.assertRaises(errors.EcoevolityRunError):
                 ecoevolity.run_simcoevolity(
                     sim_config_path = "sim.yml",
-                    infer_config_paths = ["infer.yml"],
+                    analyses = [("infer", "infer.yml", "as_simulated")],
                     seed = 7,
                     output_dir = self.out_dir,
                     number_of_replicates = 3,
@@ -1037,17 +1170,291 @@ class RunSimcoevolityCommandTestCase(PycoevolityTestCase):
             ]))
 
 
+# Simulated NEXUS files for RunSimcoevolityOneSnpTestCase, in simcoevolity's
+# layout, each with at most one variable site per locus (so the copy with one
+# site per locus is known): comparison 1 is test/data/sim-nexus/forced.nex
+# (variable sites 1 and 7, 0-based, in loci 1 and 3); comparison 2 has
+# columns 00, 11, 00, 10 (one variable site, 3, in locus 2).
+SIM_NEXUS_2 = (
+    "#NEXUS\n"
+    "Begin data;\n"
+    "    Dimensions ntax=2 nchar=4;\n"
+    '    Format datatype=standard symbols="01" missing=? gap=-;\n'
+    "    Matrix\n"
+    "'pop3 0000'  0101\n"
+    "'pop4 0000'  0100\n"
+    "    ;\n"
+    "End;\n"
+    "\n"
+    "Begin sets;\n"
+    "    Charset locus1=1-2;\n"
+    "    Charset locus2=3-4;\n"
+    "End;\n"
+)
+# Their copies with one site per locus, by hand
+SIM_NEXUS_1_COPY = (
+    "#NEXUS\n"
+    "Begin data;\n"
+    "    Dimensions ntax=4 nchar=2;\n"
+    '    Format datatype=standard symbols="01" missing=? gap=-;\n'
+    "    Matrix\n"
+    "'pop1 0000'  00\n"
+    "'pop1 0001'  1?\n"
+    "'pop2 0000'  10\n"
+    "'pop2 0001'  01\n"
+    "    ;\n"
+    "End;\n"
+)
+SIM_NEXUS_2_COPY = (
+    "#NEXUS\n"
+    "Begin data;\n"
+    "    Dimensions ntax=2 nchar=1;\n"
+    '    Format datatype=standard symbols="01" missing=? gap=-;\n'
+    "    Matrix\n"
+    "'pop3 0000'  1\n"
+    "'pop4 0000'  0\n"
+    "    ;\n"
+    "End;\n"
+)
+
+
+class RunSimcoevolityOneSnpTestCase(PycoevolityTestCase):
+    """
+    run_simcoevolity with `pycoevolity.interop.run_cmd` mocked by a fake
+    simcoevolity that writes, for each replicate i, the files simcoevolity
+    would ('seed-<s>-simcoevolity-sim-<i>-{true-values.txt,config.yml,
+    c1.nex,c2.nex}'), with the NEXUS data above. The simulation config's
+    comparisons have constant_sites_removed: false; the replicate configs of
+    one_snp_per_locus analyses point to the copies.
+
+    `pycoevolity.sim_nexus.write_one_snp_per_locus_copy` is wrapped to
+    record the (data path, seed) of each call (and still write the copy).
+    """
+
+    NUM_REPS = 3
+
+    def setUp(self):
+        self.set_up()
+        self.base = self.temp_fs.base_dir
+        self.work_dir = self.get_test_subdir(prefix = "work-")
+        self.infer_path = os.path.join(self.work_dir, "infer.yml")
+        eco_config.write_yaml_config({
+            "event_time_prior": {"exponential_distribution": {"mean": 0.1}},
+            "comparisons": [
+                {"comparison": {"path": "../data/c1.nex", "ploidy": 2}},
+                {"comparison": {"path": "../data/c2.nex", "ploidy": 1}},
+            ]}, self.infer_path)
+        with open(package_paths.data_path(
+                os.path.join("sim-nexus", "forced.nex"))) as f:
+            self.nexus_1 = f.read()
+        self.copy_calls = []
+
+    def tearDown(self):
+        for path, dirs, files in os.walk(self.base):
+            for d in dirs:
+                self.register_dir(os.path.join(path, d))
+            for f in files:
+                self.register_file(os.path.join(path, f))
+        self.tear_down()
+
+    def fake_run_cmd(self, cmd, *args, **kwargs):
+        opts = dict(a[2:].split("=", 1) for a in cmd[1:-1] if "=" in a)
+        out_dir = opts["output-directory"]
+        cwd = kwargs.get("cwd")
+        if cwd and not os.path.isabs(out_dir):
+            out_dir = os.path.join(cwd, out_dir)
+        prefix = os.path.join(out_dir, opts["prefix"])
+        n = int(opts["number-of-replicates"])
+        with open(f"{prefix}simcoevolity-model-used-for-sims.yml", "w") as f:
+            f.write("---\n")
+        for i in range(n):
+            sim = f"{opts['prefix']}simcoevolity-sim-{i}"
+            with open(f"{prefix}simcoevolity-sim-{i}-true-values.txt",
+                    "w") as f:
+                f.write(f"root_height_c1\troot_height_c2\n0.{i}\t0.5\n")
+            with open(f"{prefix}simcoevolity-sim-{i}-c1.nex", "w") as f:
+                f.write(self.nexus_1)
+            with open(f"{prefix}simcoevolity-sim-{i}-c2.nex", "w") as f:
+                f.write(SIM_NEXUS_2)
+            comp = lambda name: {"comparison": {
+                "path": f"{sim}-{name}.nex",
+                "ploidy": 1,
+                "genotypes_are_diploid": False,
+                "markers_are_dominant": False,
+                "population_name_delimiter": " ",
+                "population_name_is_prefix": True,
+                "constant_sites_removed": False,
+            }}
+            eco_config.write_yaml_config(
+                {"comparisons": [comp("c1"), comp("c2")]},
+                f"{prefix}simcoevolity-sim-{i}-config.yml")
+        stderr = (
+            "Summary of data from 2 comparisons:\n"
+            "    Number of variable sites: 2\n"
+            "    Number of variable sites: 1\n"
+            "Runtime: 0 seconds.\n")
+        return completed(cmd, stderr = stderr)
+
+    def run_sim(self, output_dir, working_dir = None, **kwargs):
+        from pycoevolity import sim_nexus
+        original = sim_nexus.write_one_snp_per_locus_copy
+        def wrapper(nexus_path, seed):
+            self.copy_calls.append((nexus_path, seed))
+            return original(nexus_path, seed)
+        patches = [mock.patch("pycoevolity.interop.run_cmd",
+                side_effect = self.fake_run_cmd),
+            mock.patch("pycoevolity.sim_nexus.write_one_snp_per_locus_copy",
+                side_effect = wrapper)]
+        # In case it was imported into the ecoevolity module by name
+        if hasattr(ecoevolity, "write_one_snp_per_locus_copy"):
+            patches.append(mock.patch(
+                "pycoevolity.ecoevolity.write_one_snp_per_locus_copy",
+                side_effect = wrapper))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            return ecoevolity.run_simcoevolity(
+                sim_config_path = "sim.yml",
+                analyses = [
+                    ("plain", self.infer_path, "as_simulated"),
+                    ("one", self.infer_path, "one_snp_per_locus"),
+                ],
+                seed = 7,
+                output_dir = output_dir,
+                number_of_replicates = self.NUM_REPS,
+                comparison_maps = [{0: 0, 1: 1}, {0: 0, 1: 1}],
+                working_dir = working_dir,
+                **kwargs)
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def check_copies(self, sim_dir, seeds):
+        for i in range(self.NUM_REPS):
+            stem = os.path.join(sim_dir, f"seed-7-simcoevolity-sim-{i}")
+            self.assertEqual(self.read(f"{stem}-c1-one-snp-per-locus.nex"),
+                SIM_NEXUS_1_COPY)
+            self.assertEqual(self.read(f"{stem}-c2-one-snp-per-locus.nex"),
+                SIM_NEXUS_2_COPY)
+            # The simulated files are kept as they were
+            self.assertEqual(self.read(f"{stem}-c1.nex"), self.nexus_1)
+            self.assertEqual(self.read(f"{stem}-c2.nex"), SIM_NEXUS_2)
+            # The simcoevolity config of the data set is removed, as before
+            self.assertFalse(os.path.exists(f"{stem}-config.yml"))
+        # One copy per comparison of each data set, with the data set's
+        # seed (in the order of the simulation numbers)
+        self.assertEqual(
+            sorted((os.path.abspath(p), s) for p, s in self.copy_calls),
+            sorted((os.path.join(sim_dir,
+                    f"seed-7-simcoevolity-sim-{i}-{c}.nex"), seeds[i])
+                for i in range(self.NUM_REPS) for c in ("c1", "c2")))
+
+    def check_replicates(self, replicates, sim_dir, seeds, rel_to = None):
+        def path(p):
+            return os.path.relpath(p, rel_to) if rel_to else p
+        self.assertEqual(len(replicates), self.NUM_REPS)
+        for i, rep in enumerate(replicates):
+            stem = os.path.join(sim_dir, f"seed-7-simcoevolity-sim-{i}")
+            self.assertEqual(len(rep), 3)
+            self.assertEqual(rep[0], path(f"{stem}-true-values.txt.gz"))
+            self.assertEqual(tuple(tuple(x) for x in rep[1]), (
+                (path(f"{stem}-config-plain.yml"), "plain"),
+                (path(f"{stem}-config-one.yml"), "one"),
+            ))
+            self.assertEqual(rep[2], seeds[i] if seeds else None)
+            plain = eco_config.get_yaml_config(f"{stem}-config-plain.yml")
+            one = eco_config.get_yaml_config(f"{stem}-config-one.yml")
+            self.assertEqual(
+                [(c["comparison"]["path"],
+                  c["comparison"]["constant_sites_removed"])
+                    for c in plain["comparisons"]],
+                [(f"seed-7-simcoevolity-sim-{i}-c1.nex", False),
+                 (f"seed-7-simcoevolity-sim-{i}-c2.nex", False)])
+            self.assertEqual(
+                [(c["comparison"]["path"],
+                  c["comparison"]["constant_sites_removed"])
+                    for c in one["comparisons"]],
+                [(f"seed-7-simcoevolity-sim-{i}-c1-one-snp-per-locus.nex",
+                    True),
+                 (f"seed-7-simcoevolity-sim-{i}-c2-one-snp-per-locus.nex",
+                    True)])
+
+    def test_copies_with_seeds(self):
+        sim_dir = self.get_test_subdir(prefix = "sims-")
+        seeds = [11, 22, 33]
+        ret = self.run_sim(sim_dir, one_snp_per_locus_seeds = seeds)
+        self.assertEqual(ret[0], 0)
+        self.check_replicates(ret[1], sim_dir, seeds)
+        self.check_copies(sim_dir, seeds)
+
+    def test_copies_with_working_dir(self):
+        # The data paths of a simcoevolity config are relative to its
+        # directory
+        sim_dir = os.path.join(self.work_dir, "sims")
+        os.mkdir(sim_dir)
+        seeds = (5, 4, 3)
+        ret = self.run_sim("sims", working_dir = self.work_dir,
+            one_snp_per_locus_seeds = seeds)
+        self.check_replicates(ret[1], sim_dir, seeds, rel_to = self.work_dir)
+        self.check_copies(sim_dir, seeds)
+
+    def test_no_copies_without_seeds(self):
+        for kwargs in ({}, {"one_snp_per_locus_seeds": None}):
+            with self.subTest(kwargs = kwargs):
+                sim_dir = self.get_test_subdir(prefix = "sims-")
+                ret = self.run_sim(sim_dir, **kwargs)
+                self.assertEqual(len(ret[1]), self.NUM_REPS)
+                for rep in ret[1]:
+                    self.assertEqual(len(rep), 3)
+                    self.assertIsNone(rep[2])
+                self.assertEqual(self.copy_calls, [])
+                self.assertEqual(
+                    [n for n in os.listdir(sim_dir) if "one-snp" in n], [])
+
+    def test_wrong_number_of_seeds_is_error(self):
+        for seeds in ([1, 2], [1, 2, 3, 4], []):
+            with self.subTest(seeds = seeds):
+                sim_dir = self.get_test_subdir(prefix = "sims-")
+                with self.assertRaises(errors.PycoevolityError):
+                    self.run_sim(sim_dir, one_snp_per_locus_seeds = seeds)
+
+
+class CountingRng(object):
+    """
+    An `rng` for seeds: each call of `randint(1, 2**31 - 1)` (as made by
+    `pycoevolity.rng_utils.get_safe_seed`) returns 1000 + the number of
+    calls so far (1001, 1002, ...).
+    """
+    def __init__(self):
+        self.count = 0
+
+    def randint(self, a, b):
+        assert (a, b) == (1, 2**31 - 1), (a, b)
+        self.count += 1
+        return 1000 + self.count
+
+
 class PrepareSimulationsTestCase(PycoevolityTestCase):
     """
     prepare_simulations with `get_population_labels` and `run_simcoevolity`
     mocked. The fake run_simcoevolity returns, for each replicate i of seed
-    s, the true-values path 'tv-<s>-<i>' and, for each inference config c,
-    the replicate config 'rep-<s>-<i>-<c>'.
+    s, the true-values path 'tv-<s>-<i>', for each analysis named n the
+    replicate config 'rep-<s>-<i>-<n>', and the i-th of the
+    `one_snp_per_locus_seeds` it was given (or None).
+
+    The configs (s1.yml, i1.yml, ...) need not exist; the fakes identify
+    them by file name (prepare_simulations may pass them relative to the
+    working directory or as absolute paths).
     """
 
     A = ("a1", "a2")
     B = ("b1", "b2")
     C = ("c1", "c2")
+    ECO_DIR = os.path.join(os.sep, "opt", "eco", "bin")
+    RELAX_KEYS = ("relax_constant_sites", "relax_missing_sites",
+        "relax_triallelic_sites")
+    ALL_RELAX = (True, True, True)
 
     def setUp(self):
         self.set_up()
@@ -1061,6 +1468,15 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
     def tearDown(self):
         self.tear_down()
 
+    def config_name(self, path):
+        """The file name of a config given as `path`, checking where it is."""
+        if os.path.isabs(path):
+            self.assertEqual(os.path.normpath(os.path.dirname(path)),
+                os.path.normpath(self.work_dir))
+        else:
+            self.assertEqual(os.path.dirname(path), "")
+        return os.path.basename(path)
+
     def fake_get_population_labels(self, labels):
         names = ("config_path", "eco_exe_dir", "working_dir",
             "relax_constant_sites", "relax_missing_sites",
@@ -1068,36 +1484,84 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
         def fake(*args, **kwargs):
             kwargs = dict(kwargs)
             kwargs.update(zip(names, args))
-            config_path = kwargs.pop("config_path")
+            config = self.config_name(kwargs.pop("config_path"))
+            relax = tuple(kwargs.get(k, False) for k in self.RELAX_KEYS)
             with self.lock:
-                self.label_calls.append((config_path, kwargs))
-            if isinstance(labels[config_path], Exception):
-                raise labels[config_path]
-            return labels[config_path]
+                self.label_calls.append((config, relax, kwargs))
+            if isinstance(labels[config], Exception):
+                raise labels[config]
+            return labels[config]
         return fake
 
     def fake_run_simcoevolity(self, **kwargs):
         with self.lock:
             self.sim_calls.append(kwargs)
         seed = kwargs["seed"]
+        n = kwargs["number_of_replicates"]
+        one_snp_seeds = kwargs.get("one_snp_per_locus_seeds")
+        if one_snp_seeds is not None:
+            self.assertEqual(len(one_snp_seeds), n)
         reps = []
-        for i in range(kwargs["number_of_replicates"]):
+        for i in range(n):
             reps.append((f"tv-{seed}-{i}", tuple(
-                (f"rep-{seed}-{i}-{c}", c)
-                    for c in kwargs["infer_config_paths"])))
+                (f"rep-{seed}-{i}-{name}", name)
+                    for name, _, _ in kwargs["analyses"]),
+                None if one_snp_seeds is None else one_snp_seeds[i]))
         return (0, tuple(reps), *kwargs["extra_returns"])
 
-    def prepare(self, labels, rng_seed = 1, **kwargs):
+    @staticmethod
+    def simco_options(**kwargs):
+        options = {
+            "singleton_sample_probability": None,
+            "locus_size": None,
+            "max_one_variable_site_per_locus": False,
+            "charsets": False,
+            "nexus": False,
+            "relax_constant_sites": False,
+            "relax_missing_sites": False,
+            "relax_triallelic_sites": False,
+        }
+        options.update(kwargs)
+        return options
+
+    def make_study(self, simulations = (("s1", "s1.yml", {}),),
+            analyses = (("a1", "i1.yml"), ("a2", "i2.yml")),
+            number_of_chains = 2):
+        """
+        The "study" dict: `simulations` are (name, config, simcoevolity
+        options that differ from the defaults); `analyses` are (name,
+        config) or (name, config, data). Labels are upper-case names.
+        """
+        return {
+            "simulations": [
+                {
+                    "name": name,
+                    "label": name.upper(),
+                    "config": config,
+                    "simcoevolity_options": self.simco_options(**options),
+                } for name, config, options in simulations],
+            "analyses": [
+                {
+                    "name": a[0],
+                    "label": a[0].upper(),
+                    "config": a[1],
+                    "data": a[2] if len(a) > 2 else "as_simulated",
+                } for a in analyses],
+            "number_of_chains": number_of_chains,
+            "burnin": 5,
+        }
+
+    def prepare(self, labels, rng_seed = 1, study = None, **kwargs):
+        if study is None:
+            study = self.make_study()
         args = dict(
             rng = random.Random(rng_seed),
-            sim_configs = ["s1.yml"],
-            infer_configs = ["i1.yml", "i2.yml"],
+            study = study,
             output_dir = "sims",
             working_dir = self.work_dir,
-            eco_exe_dir = os.path.join(os.sep, "opt", "eco", "bin"),
+            eco_exe_dir = self.ECO_DIR,
             number_of_sims = 4,
             number_of_procs = 2,
-            number_of_chains = 2,
         )
         args.update(kwargs)
         with mock.patch("pycoevolity.ecoevolity.get_population_labels",
@@ -1107,46 +1571,128 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 return ecoevolity.prepare_simulations(**args)
 
+    def label_checks(self):
+        """The (config name, relax options) of the label checks."""
+        for _, _, kwargs in self.label_calls:
+            self.assertEqual(kwargs.get("eco_exe_dir"), self.ECO_DIR)
+            self.assertEqual(kwargs.get("working_dir"), self.work_dir)
+        return sorted((c, r) for c, r, _ in self.label_calls)
+
     def test_label_check_options(self):
+        # Each simulation config is checked with its own simulation's relax
+        # options; each inference config with all three
         labels = {
             "s1.yml": (self.A, self.B),
+            "s2.yml": (self.B, self.A),
             "i1.yml": (self.B, self.A),
             "i2.yml": (self.A, self.B),
         }
-        for relax in ((False, False, False), (True, False, False),
-                (False, True, False), (False, False, True),
-                (True, True, True)):
-            with self.subTest(relax = relax):
+        for relax1, relax2 in (
+                ((False, False, False), (False, False, False)),
+                ((True, False, False), (False, True, False)),
+                ((False, False, True), (True, True, False)),
+                ((True, True, True), (False, False, False))):
+            with self.subTest(relax1 = relax1, relax2 = relax2):
                 self.label_calls = []
                 self.sim_calls = []
-                self.prepare(labels,
-                    relax_constant_sites = relax[0],
-                    relax_missing_sites = relax[1],
-                    relax_triallelic_sites = relax[2])
-                # Each config's labels are gotten once
-                self.assertEqual(
-                    sorted(c[0] for c in self.label_calls),
-                    ["i1.yml", "i2.yml", "s1.yml"])
-                for config_path, kwargs in self.label_calls:
-                    self.assertEqual(kwargs.get("eco_exe_dir"),
-                        os.path.join(os.sep, "opt", "eco", "bin"))
-                    self.assertEqual(kwargs.get("working_dir"), self.work_dir)
-                    self.assertEqual(
-                        kwargs.get("relax_constant_sites", False), relax[0])
-                    self.assertEqual(
-                        kwargs.get("relax_missing_sites", False), relax[1])
-                    self.assertEqual(
-                        kwargs.get("relax_triallelic_sites", False), relax[2])
-                # The relax options also reach simcoevolity
+                study = self.make_study(simulations = (
+                    ("s1", "s1.yml", dict(zip(self.RELAX_KEYS, relax1))),
+                    ("s2", "s2.yml", dict(zip(self.RELAX_KEYS, relax2))),
+                ))
+                self.prepare(labels, study = study)
+                self.assertEqual(self.label_checks(), sorted([
+                    ("s1.yml", relax1),
+                    ("s2.yml", relax2),
+                    ("i1.yml", self.ALL_RELAX),
+                    ("i2.yml", self.ALL_RELAX),
+                ]))
+                # The relax options also reach simcoevolity, per simulation
+                self.assertEqual(len(self.sim_calls), 4)
                 for kwargs in self.sim_calls:
-                    self.assertEqual(kwargs["relax_constant_sites"], relax[0])
-                    self.assertEqual(kwargs["relax_missing_sites"], relax[1])
-                    self.assertEqual(kwargs["relax_triallelic_sites"], relax[2])
+                    expected = {"s1.yml": relax1, "s2.yml": relax2}[
+                        self.config_name(kwargs["sim_config_path"])]
+                    self.assertEqual(
+                        tuple(kwargs[k] for k in self.RELAX_KEYS), expected)
+
+    def test_each_label_check_is_done_once(self):
+        # s1.yml is the config of two simulations (with the same relax
+        # options) and of an analysis; i1.yml of two analyses
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+        }
+        study = self.make_study(
+            simulations = (
+                ("s1", "s1.yml", {"relax_missing_sites": True}),
+                ("s1-again", "s1.yml", {"relax_missing_sites": True,
+                    "nexus": True}),
+            ),
+            analyses = (("a1", "i1.yml"),
+                ("a2", "i1.yml", "variable_sites_only"),
+                ("a3", "s1.yml")))
+        self.prepare(labels, study = study)
+        self.assertEqual(self.label_checks(), sorted([
+            ("s1.yml", (False, True, False)),
+            ("s1.yml", self.ALL_RELAX),
+            ("i1.yml", self.ALL_RELAX),
+        ]))
+
+        # A simulation config checked with all three relax options is the
+        # same check as for an inference config
+        self.label_calls = []
+        study = self.make_study(
+            simulations = (("s1", "s1.yml",
+                dict(zip(self.RELAX_KEYS, self.ALL_RELAX))),),
+            analyses = (("a1", "i1.yml"), ("a3", "s1.yml")))
+        self.prepare(labels, study = study)
+        self.assertEqual(self.label_checks(), sorted([
+            ("s1.yml", self.ALL_RELAX),
+            ("i1.yml", self.ALL_RELAX),
+        ]))
+
+    def test_simcoevolity_options_per_simulation(self):
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "s2.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        options1 = dict(singleton_sample_probability = 0.25, nexus = True,
+            charsets = True, max_one_variable_site_per_locus = True,
+            relax_triallelic_sites = True)
+        options2 = dict(locus_size = 10)
+        study = self.make_study(simulations = (
+            ("s1", "s1.yml", options1),
+            ("s2", "s2.yml", options2),
+        ))
+        self.prepare(labels, study = study)
+        # simcoevolity option -> run_simcoevolity keyword argument
+        kwarg_names = {
+            "singleton_sample_probability": "singleton_sample_prob",
+            "locus_size": "locus_size",
+            "max_one_variable_site_per_locus":
+                "max_one_variable_site_per_locus",
+            "charsets": "charsets",
+            "nexus": "output_nexus",
+            "relax_constant_sites": "relax_constant_sites",
+            "relax_missing_sites": "relax_missing_sites",
+            "relax_triallelic_sites": "relax_triallelic_sites",
+        }
+        expected = {
+            "s1.yml": self.simco_options(**options1),
+            "s2.yml": self.simco_options(**options2),
+        }
+        self.assertEqual(len(self.sim_calls), 4)
+        for kwargs in self.sim_calls:
+            options = expected[self.config_name(kwargs["sim_config_path"])]
+            for key, kwarg in kwarg_names.items():
+                self.assertEqual(kwargs[kwarg], options[key], msg = kwarg)
 
     def test_comparison_maps(self):
         # Inference comparison index -> simulation comparison index, by hand:
         # s1 (A, B, C) and s2 (C, A, B); i1 (B, A, C) and i2 (A, B, C); some
-        # labels are reversed within comparisons
+        # labels are reversed within comparisons. Analyses a1 and a3 both
+        # use i1.yml.
         labels = {
             "s1.yml": (self.A, self.B, self.C),
             "s2.yml": (self.C, ("a2", "a1"), self.B),
@@ -1154,20 +1700,30 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
             "i2.yml": (self.A, self.B, self.C),
         }
         expected = {
-            "s1.yml": [{0: 1, 1: 0, 2: 2}, {0: 0, 1: 1, 2: 2}],
-            "s2.yml": [{0: 2, 1: 1, 2: 0}, {0: 1, 1: 2, 2: 0}],
+            "s1.yml": [{0: 1, 1: 0, 2: 2}, {0: 0, 1: 1, 2: 2},
+                {0: 1, 1: 0, 2: 2}],
+            "s2.yml": [{0: 2, 1: 1, 2: 0}, {0: 1, 1: 2, 2: 0},
+                {0: 2, 1: 1, 2: 0}],
         }
-        self.prepare(labels, sim_configs = ["s1.yml", "s2.yml"])
+        study = self.make_study(
+            simulations = (("s1", "s1.yml", {}), ("s2", "s2.yml", {})),
+            analyses = (("a1", "i1.yml"), ("a2", "i2.yml"),
+                ("a3", "i1.yml", "variable_sites_only")))
+        self.prepare(labels, study = study)
         self.assertEqual(
-            sorted(c[0] for c in self.label_calls),
+            sorted(c for c, _ in self.label_checks()),
             ["i1.yml", "i2.yml", "s1.yml", "s2.yml"])
-        # 2 sim configs x 2 procs
+        # 2 simulations x 2 procs
         self.assertEqual(len(self.sim_calls), 4)
         for kwargs in self.sim_calls:
-            self.assertEqual(list(kwargs["infer_config_paths"]),
-                ["i1.yml", "i2.yml"])
+            self.assertEqual(
+                [(n, self.config_name(c), d)
+                    for n, c, d in kwargs["analyses"]],
+                [("a1", "i1.yml", "as_simulated"),
+                 ("a2", "i2.yml", "as_simulated"),
+                 ("a3", "i1.yml", "variable_sites_only")])
             self.assertEqual(list(kwargs["comparison_maps"]),
-                expected[kwargs["sim_config_path"]])
+                expected[self.config_name(kwargs["sim_config_path"])])
 
     def test_label_mismatch_is_error_before_simulating(self):
         labels = {
@@ -1200,51 +1756,87 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
         self.assertEqual(self.sim_calls, [])
 
     def test_seeds(self):
-        # The label check does not draw from the rng, so the seeds are drawn
-        # as before, each with rng.randint(1, 2**31 - 1): one simcoevolity
-        # seed per process (number_of_sims = 4 over 2 processes, so 2
-        # replicates per seed); then, for each seed (in the order drawn),
-        # replicate (in the order simcoevolity returns them), and inference
-        # config, the seeds of the 2 chains followed by the (unused)
-        # sumcoevolity seed.
+        # The label check does not draw from the rng. The seeds are drawn,
+        # each with rng.randint(1, 2**31 - 1), in this order (see
+        # round1-spec.md): one simcoevolity seed per process (number_of_sims
+        # = 4 over 2 processes, so 2 replicates per seed) for each
+        # simulation (in study order: s2, then s1); then, for each
+        # simulation (study order), each simcoevolity seed (in the order
+        # drawn), each replicate (in the order simcoevolity returns them),
+        # and each analysis (study order: b, then a), the seeds of the 2
+        # chains followed by the (unused) sumcoevolity seed.
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "s2.yml": (self.B, self.A),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        study = self.make_study(
+            simulations = (("s2", "s2.yml", {}), ("s1", "s1.yml", {})),
+            analyses = (("b", "i2.yml"), ("a", "i1.yml")))
+        ret = self.prepare(labels, rng_seed = 2468, study = study)
+        r = random.Random(2468)
+        num_sim_seeds = 2 * 2
+        num_chain_seeds = 2 * 2 * 2 * 2 * 3
+        draws = [r.randint(1, 2**31 - 1)
+            for _ in range(num_sim_seeds + num_chain_seeds)]
+        self.assertEqual(len(set(draws)), len(draws))
+        sim_seeds = {"s2": draws[0:2], "s1": draws[2:4]}
+        self.assertEqual(
+            sorted((self.config_name(k["sim_config_path"]), k["seed"],
+                k["number_of_replicates"]) for k in self.sim_calls),
+            sorted([("s2.yml", s, 2) for s in sim_seeds["s2"]] +
+                [("s1.yml", s, 2) for s in sim_seeds["s1"]]))
+        # No analysis is one_snp_per_locus, so no copies
+        for k in self.sim_calls:
+            self.assertIsNone(k.get("one_snp_per_locus_seeds"))
+        self.assertEqual(list(ret), ["s2", "s1"])
+        i = num_sim_seeds
+        for sim in ("s2", "s1"):
+            reps = ret[sim]
+            expected_tv = [f"tv-{s}-{j}" for s in sim_seeds[sim]
+                for j in range(2)]
+            self.assertEqual(list(reps), expected_tv)
+            for tv in expected_tv:
+                seed, rep = tv.split("-")[1:]
+                self.assertEqual(set(reps[tv]),
+                    {"one_snp_per_locus_seed", "analyses"})
+                self.assertIsNone(reps[tv]["one_snp_per_locus_seed"])
+                # The variable sites are recorded per analysis
+                self.assertNotIn("variable_sites", reps[tv])
+                self.assertNotIn("numbers_of_variable_sites", reps[tv])
+                analyses = reps[tv]["analyses"]
+                self.assertEqual(list(analyses), ["b", "a"])
+                for name in ("b", "a"):
+                    a = analyses[name]
+                    self.assertEqual(a["replicate_inference_config"],
+                        f"rep-{seed}-{rep}-{name}")
+                    # No analysis has run yet
+                    self.assertIn("variable_sites", a)
+                    self.assertIsNone(a["variable_sites"])
+                    self.assertEqual(list(a["chains"]), draws[i:i + 2])
+                    for chain in a["chains"].values():
+                        self.assertEqual(chain,
+                            {"run_time": None, "state_log_path": None})
+                    self.assertEqual(a["sumcoevolity"], {
+                        "seed": draws[i + 2],
+                        "nevents_summary_path": None,
+                        "model_summary_path": None,
+                    })
+                    i += 3
+        self.assertEqual(i, len(draws))
+
+    def test_number_of_chains_from_study(self):
         labels = {
             "s1.yml": (self.A, self.B),
             "i1.yml": (self.B, self.A),
             "i2.yml": (self.A, self.B),
         }
-        ret = self.prepare(labels, rng_seed = 2468)
-        r = random.Random(2468)
-        draws = [r.randint(1, 2**31 - 1) for _ in range(2 + (2 * 2 * 2 * 3))]
-        self.assertEqual(len(set(draws)), len(draws))
-        sim_seeds = draws[:2]
-        self.assertEqual(
-            sorted((k["seed"], k["number_of_replicates"])
-                for k in self.sim_calls),
-            sorted((s, 2) for s in sim_seeds))
-        self.assertEqual(list(ret), ["s1.yml"])
-        reps = ret["s1.yml"]
-        expected_tv = [f"tv-{s}-{i}" for s in sim_seeds for i in range(2)]
-        self.assertEqual(list(reps), expected_tv)
-        i = 2
-        for tv in expected_tv:
-            seed, rep = tv.split("-")[1:]
-            # No analysis has run yet
-            self.assertIn("variable_sites", reps[tv])
-            self.assertIsNone(reps[tv]["variable_sites"])
-            self.assertNotIn("numbers_of_variable_sites", reps[tv])
-            analyses = reps[tv]["analyses"]
-            self.assertEqual(list(analyses), ["i1.yml", "i2.yml"])
-            for c in ("i1.yml", "i2.yml"):
-                a = analyses[c]
-                self.assertEqual(a["replicate_inference_config"],
-                    f"rep-{seed}-{rep}-{c}")
-                self.assertEqual(list(a["chains"]), draws[i:i + 2])
-                for chain in a["chains"].values():
-                    self.assertEqual(chain,
-                        {"run_time": None, "state_log_path": None})
-                self.assertEqual(a["sumcoevolity"]["seed"], draws[i + 2])
-                i += 3
-        self.assertEqual(i, len(draws))
+        ret = self.prepare(labels,
+            study = self.make_study(number_of_chains = 3))
+        for rep in ret["s1"].values():
+            for a in rep["analyses"].values():
+                self.assertEqual(len(a["chains"]), 3)
 
     def test_same_seed_same_result(self):
         labels = {
@@ -1256,30 +1848,139 @@ class PrepareSimulationsTestCase(PycoevolityTestCase):
         ret2 = self.prepare(labels, rng_seed = 11)
         self.assertEqual(ret1, ret2)
 
+    def test_one_snp_per_locus_seeds(self):
+        # With a one_snp_per_locus analysis, right after each simcoevolity
+        # seed, the seeds of the task's data sets are drawn (see
+        # round2-spec.md). The rng counts its draws, so the k-th draw is
+        # 1000 + k. number_of_sims = 5 over 2 processes: tasks of 2 and 3
+        # replicates per simulation (study order: s2, then s1).
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "s2.yml": (self.B, self.A),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        study = self.make_study(
+            simulations = (("s2", "s2.yml", {}), ("s1", "s1.yml", {})),
+            analyses = (("b", "i2.yml", "one_snp_per_locus"),
+                ("a", "i1.yml", "as_simulated")))
+        rng = CountingRng()
+        ret = self.prepare(labels, rng = rng, study = study,
+            number_of_sims = 5, number_of_procs = 2)
+        d = lambda k: 1000 + k
+        # (config, simcoevolity seed, replicates, one-SNP-per-locus seeds)
+        tasks = {
+            "s2": [(d(1), 2, [d(2), d(3)]), (d(4), 3, [d(5), d(6), d(7)])],
+            "s1": [(d(8), 2, [d(9), d(10)]),
+                (d(11), 3, [d(12), d(13), d(14)])],
+        }
+        self.assertEqual(
+            sorted((self.config_name(k["sim_config_path"]), k["seed"],
+                k["number_of_replicates"],
+                list(k["one_snp_per_locus_seeds"])) for k in self.sim_calls),
+            sorted((f"{sim}.yml", *t) for sim in tasks for t in tasks[sim]))
+        # Then the chain and sumcoevolity seeds, as in round 1
+        k = 15
+        self.assertEqual(list(ret), ["s2", "s1"])
+        for sim in ("s2", "s1"):
+            reps = ret[sim]
+            expected_tv = [(f"tv-{seed}-{j}", one_snp[j])
+                for seed, n, one_snp in tasks[sim] for j in range(n)]
+            self.assertEqual(list(reps), [tv for tv, _ in expected_tv])
+            for tv, one_snp_seed in expected_tv:
+                self.assertEqual(set(reps[tv]),
+                    {"one_snp_per_locus_seed", "analyses"})
+                self.assertEqual(reps[tv]["one_snp_per_locus_seed"],
+                    one_snp_seed)
+                analyses = reps[tv]["analyses"]
+                self.assertEqual(list(analyses), ["b", "a"])
+                for name in ("b", "a"):
+                    a = analyses[name]
+                    self.assertEqual(list(a["chains"]), [d(k), d(k + 1)])
+                    self.assertEqual(a["sumcoevolity"]["seed"], d(k + 2))
+                    k += 3
+        self.assertEqual(rng.count, k - 1)
+
+    def test_one_snp_per_locus_seeds_are_drawn_once_per_data_set(self):
+        # Two one_snp_per_locus analyses share each data set's seed
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        study = self.make_study(
+            analyses = (("a1", "i1.yml", "one_snp_per_locus"),
+                ("a2", "i2.yml", "one_snp_per_locus")))
+        rng = CountingRng()
+        ret = self.prepare(labels, rng = rng, study = study,
+            number_of_sims = 4, number_of_procs = 2)
+        d = lambda k: 1000 + k
+        self.assertEqual(
+            sorted((k["seed"], list(k["one_snp_per_locus_seeds"]))
+                for k in self.sim_calls),
+            [(d(1), [d(2), d(3)]), (d(4), [d(5), d(6)])])
+        self.assertEqual(
+            [rep["one_snp_per_locus_seed"] for rep in ret["s1"].values()],
+            [d(2), d(3), d(5), d(6)])
+        # 4 data sets x 2 analyses x (2 chains + sumcoevolity)
+        self.assertEqual(rng.count, 6 + 4 * 2 * 3)
+
+    def test_no_one_snp_per_locus_seeds_without_such_analysis(self):
+        # as_simulated and variable_sites_only analyses: no extra draws
+        labels = {
+            "s1.yml": (self.A, self.B),
+            "i1.yml": (self.B, self.A),
+            "i2.yml": (self.A, self.B),
+        }
+        study = self.make_study(
+            analyses = (("a1", "i1.yml", "variable_sites_only"),
+                ("a2", "i2.yml", "as_simulated")))
+        rng = CountingRng()
+        ret = self.prepare(labels, rng = rng, study = study,
+            number_of_sims = 4, number_of_procs = 2)
+        d = lambda k: 1000 + k
+        self.assertEqual(
+            sorted(k["seed"] for k in self.sim_calls), [d(1), d(2)])
+        for k in self.sim_calls:
+            self.assertIsNone(k.get("one_snp_per_locus_seeds"))
+        self.assertEqual(rng.count, 2 + 4 * 2 * 3)
+        for rep in ret["s1"].values():
+            self.assertIn("one_snp_per_locus_seed", rep)
+            self.assertIsNone(rep["one_snp_per_locus_seed"])
+        # null in the JSON file
+        self.assertIn('"one_snp_per_locus_seed": null',
+            json.dumps(ret))
+
 
 class RunAnalysesOnSimsTestCase(unittest.TestCase):
     """
     run_analyses_on_sims with `run_ecoevolity` mocked, on simulation data
-    built by hand in the JSON format (as loaded, so chain seeds are strings).
-    The fake run_ecoevolity returns, for each replicate inference config,
-    the (labels, number of variable sites) pairs given in `self.counts`.
+    built by hand in the JSON format (as loaded, so chain seeds are strings):
+    simulation 'sim', data sets TV1 and TV2, each with analyses 'a1' (chains
+    '<tag>1', '<tag>2') and 'a2' (chains '<tag>3', '<tag>4'). The fake
+    run_ecoevolity returns the (labels, number of variable sites) pairs given
+    in `self.counts` for the chain's seed or, if the seed is not there, for
+    its replicate inference config.
     """
 
     TV1 = "simulation-files/seed-1-simcoevolity-sim-0-true-values.txt.gz"
     TV2 = "simulation-files/seed-1-simcoevolity-sim-1-true-values.txt.gz"
-    SIM = "../configs/sim.yml"
+    SIM = "sim"
 
     def setUp(self):
         self.calls = []
         self.lock = threading.Lock()
         self.counts = {}
 
-    def analysis(self, rep_config, seeds, logged = False):
+    def analysis(self, rep_config, seeds, logged = False,
+            variable_sites = None):
         return {
             "replicate_inference_config": rep_config,
+            "variable_sites": variable_sites,
             "chains": {s: {
-                    "run_time": 1 if logged else None,
-                    "state_log_path": f"logs/run-{s}.log.gz" if logged else None,
+                    "run_time": 1 if (s in logged) else None,
+                    "state_log_path":
+                        f"logs/run-{s}.log.gz" if (s in logged) else None,
                 } for s in seeds},
             "sumcoevolity": {
                 "seed": 99,
@@ -1288,27 +1989,29 @@ class RunAnalysesOnSimsTestCase(unittest.TestCase):
             },
         }
 
-    def replicate(self, tag, variable_sites = None, i2_logged = False):
+    def replicate(self, tag, a1_variable_sites = None, a1_logged = (),
+            a2_variable_sites = None, a2_logged = ()):
         return {
             "analyses": {
-                "../configs/i1.yml": self.analysis(
-                    f"simulation-files/{tag}-i1.yml", [f"{tag}1", f"{tag}2"]),
-                "../configs/i2.yml": self.analysis(
-                    f"simulation-files/{tag}-i2.yml", [f"{tag}3", f"{tag}4"],
-                    logged = i2_logged),
+                "a1": self.analysis(
+                    f"simulation-files/{tag}-a1.yml", [f"{tag}1", f"{tag}2"],
+                    logged = a1_logged, variable_sites = a1_variable_sites),
+                "a2": self.analysis(
+                    f"simulation-files/{tag}-a2.yml", [f"{tag}3", f"{tag}4"],
+                    logged = a2_logged, variable_sites = a2_variable_sites),
             },
-            "variable_sites": variable_sites,
         }
 
     def fake_run_ecoevolity(self, **kwargs):
         with self.lock:
             self.calls.append(kwargs)
         seed = kwargs["seed"]
-        return (5, self.counts[kwargs["config_path"]],
+        counts = self.counts.get(seed, self.counts.get(kwargs["config_path"]))
+        return (5, counts,
             f"simulation-files/run-{seed}-state-run-1.log.gz",
             *kwargs["extra_returns"])
 
-    def run_analyses(self, sim_data):
+    def run_analyses(self, sim_data, **kwargs):
         with mock.patch("pycoevolity.ecoevolity.run_ecoevolity",
                 side_effect = self.fake_run_ecoevolity):
             with contextlib.redirect_stdout(io.StringIO()):
@@ -1317,6 +2020,7 @@ class RunAnalysesOnSimsTestCase(unittest.TestCase):
                     working_dir = None,
                     number_of_procs = 2,
                     output_dir = "simulation-files",
+                    **kwargs,
                 )
 
     @staticmethod
@@ -1330,19 +2034,93 @@ class RunAnalysesOnSimsTestCase(unittest.TestCase):
         # As it would be written to (and read from) the JSON file
         return json.loads(json.dumps(value))
 
-    def test_different_comparison_orders_are_accepted(self):
-        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37), (("s1",), 5))
-        # The same comparisons in another order, with the labels of one
-        # comparison in another order too
-        i2 = ((("s1",), 5), (("b2", "b1"), 37), (("a1", "a2"), 41))
-        # A second simulation with other counts
-        i1_r2 = ((("a1", "a2"), 3), (("b1", "b2"), 2), (("s1",), 1))
-        i2_r2 = ((("b1", "b2"), 2), (("a1", "a2"), 3), (("s1",), 1))
+    def relax_by_seed(self):
+        """Seed -> (relax constant, missing, triallelic) of each call."""
+        return {c["seed"]: (
+                c.get("relax_constant_sites", False),
+                c.get("relax_missing_sites", False),
+                c.get("relax_triallelic_sites", False))
+            for c in self.calls}
+
+    def treatment_sim_data(self):
+        counts = ((("a1", "a2"), 4), (("b1", "b2"), 3))
         self.counts = {
-            "simulation-files/r1-i1.yml": i1,
-            "simulation-files/r1-i2.yml": i2,
-            "simulation-files/r2-i1.yml": i1_r2,
-            "simulation-files/r2-i2.yml": i2_r2,
+            "simulation-files/r1-a1.yml": counts,
+            "simulation-files/r1-a2.yml": counts,
+            "simulation-files/r2-a1.yml": counts,
+            "simulation-files/r2-a2.yml": counts,
+        }
+        return {self.SIM: {
+            self.TV1: self.replicate("r1"),
+            self.TV2: self.replicate("r2"),
+        }}
+
+    def test_variable_sites_only_chains_relax_constant_sites(self):
+        # a1 is variable_sites_only: its chains (<tag>1, <tag>2) are run
+        # with relax_constant_sites; a2's (<tag>3, <tag>4) with the
+        # argument's value. The other relax options are the arguments'.
+        for other, relax_constant, relax_missing, relax_triallelic in (
+                ("as_simulated", False, False, False),
+                ("as_simulated", True, False, False),
+                ("one_snp_per_locus", False, True, False),
+                ("one_snp_per_locus", False, False, True),
+                ("as_simulated", False, True, True)):
+            with self.subTest(other = other, relax_constant = relax_constant,
+                    relax_missing = relax_missing,
+                    relax_triallelic = relax_triallelic):
+                self.calls = []
+                sim_data = self.treatment_sim_data()
+                n = self.run_analyses(sim_data,
+                    relax_constant_sites = relax_constant,
+                    relax_missing_sites = relax_missing,
+                    relax_triallelic_sites = relax_triallelic,
+                    data_treatments = {"a1": "variable_sites_only",
+                        "a2": other})
+                self.assertEqual(n, 8)
+                expected = {}
+                for tag in ("r1", "r2"):
+                    for i in (1, 2):
+                        expected[f"{tag}{i}"] = (True, relax_missing,
+                            relax_triallelic)
+                    for i in (3, 4):
+                        expected[f"{tag}{i}"] = (relax_constant,
+                            relax_missing, relax_triallelic)
+                self.assertEqual(self.relax_by_seed(), expected)
+
+    def test_no_data_treatments_means_as_simulated(self):
+        for relax_constant in (False, True):
+            for kwargs in ({}, {"data_treatments": None}):
+                with self.subTest(relax_constant = relax_constant,
+                        kwargs = kwargs):
+                    self.calls = []
+                    sim_data = self.treatment_sim_data()
+                    self.run_analyses(sim_data,
+                        relax_constant_sites = relax_constant, **kwargs)
+                    self.assertEqual(len(self.calls), 8)
+                    for relax in self.relax_by_seed().values():
+                        self.assertEqual(relax,
+                            (relax_constant, False, False))
+
+    def test_all_as_simulated(self):
+        sim_data = self.treatment_sim_data()
+        self.run_analyses(sim_data, data_treatments = {
+            "a1": "as_simulated", "a2": "as_simulated"})
+        self.assertEqual(len(self.calls), 8)
+        for relax in self.relax_by_seed().values():
+            self.assertEqual(relax, (False, False, False))
+
+    def test_each_analysis_records_its_own_counts(self):
+        # The analyses of a data set can have different data (round 2), so
+        # their counts are recorded separately and not compared
+        a1 = ((("a1", "a2"), 41), (("b1", "b2"), 37), (("s1",), 5))
+        a2 = ((("s1",), 2), (("b2", "b1"), 3), (("a1", "a2"), 4))
+        a1_r2 = ((("a1", "a2"), 3), (("b1", "b2"), 2), (("s1",), 1))
+        a2_r2 = ((("b1", "b2"), 2), (("a1", "a2"), 3), (("s1",), 1))
+        self.counts = {
+            "simulation-files/r1-a1.yml": a1,
+            "simulation-files/r1-a2.yml": a2,
+            "simulation-files/r2-a1.yml": a1_r2,
+            "simulation-files/r2-a2.yml": a2_r2,
         }
         sim_data = {self.SIM: {
             self.TV1: self.replicate("r1"),
@@ -1351,88 +2129,118 @@ class RunAnalysesOnSimsTestCase(unittest.TestCase):
         n = self.run_analyses(sim_data)
         self.assertEqual(n, 8)
         self.assertEqual(len(self.calls), 8)
-        for tv, first, second in ((self.TV1, i1, i2),
-                (self.TV2, i1_r2, i2_r2)):
+        for tv, first, second in ((self.TV1, a1, a2),
+                (self.TV2, a1_r2, a2_r2)):
             rep = self.as_json(sim_data[self.SIM][tv])
+            self.assertNotIn("variable_sites", rep)
             self.assertNotIn("numbers_of_variable_sites", rep)
-            # The counts of the first analysis recorded, in its order
-            self.assertIn(rep["variable_sites"],
-                (self.json_format(first), self.json_format(second)))
+            self.assertEqual(rep["analyses"]["a1"]["variable_sites"],
+                self.json_format(first))
+            self.assertEqual(rep["analyses"]["a2"]["variable_sites"],
+                self.json_format(second))
             for analysis in rep["analyses"].values():
                 for seed, chain in analysis["chains"].items():
                     self.assertEqual(chain["run_time"], 5)
                     self.assertEqual(chain["state_log_path"],
                         f"simulation-files/run-{seed}-state-run-1.log.gz")
 
-    def test_entries_are_dicts_with_two_keys(self):
-        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+    def test_chains_with_different_comparison_orders_are_accepted(self):
+        # The two chains of a1 report the same counts in different orders
+        # (with the labels of one comparison in another order too)
+        first = ((("a1", "a2"), 41), (("b1", "b2"), 37), (("s1",), 5))
+        second = ((("s1",), 5), (("b2", "b1"), 37), (("a1", "a2"), 41))
         self.counts = {
-            "simulation-files/r1-i1.yml": i1,
-            "simulation-files/r1-i2.yml": i1,
+            "r11": first,
+            "r12": second,
+            "simulation-files/r1-a2.yml": first,
+        }
+        sim_data = {self.SIM: {self.TV1: self.replicate("r1")}}
+        self.assertEqual(self.run_analyses(sim_data), 4)
+        rep = self.as_json(sim_data[self.SIM][self.TV1])
+        # The counts of the first chain to finish, in its order
+        self.assertIn(rep["analyses"]["a1"]["variable_sites"],
+            (self.json_format(first), self.json_format(second)))
+        self.assertEqual(rep["analyses"]["a2"]["variable_sites"],
+            self.json_format(first))
+
+    def test_entries_are_dicts_with_two_keys(self):
+        a1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        self.counts = {
+            "simulation-files/r1-a1.yml": a1,
+            "simulation-files/r1-a2.yml": a1,
         }
         sim_data = {self.SIM: {self.TV1: self.replicate("r1")}}
         self.run_analyses(sim_data)
-        vs = sim_data[self.SIM][self.TV1]["variable_sites"]
-        self.assertIsInstance(vs, list)
-        self.assertEqual(len(vs), 2)
-        for entry in vs:
-            self.assertIsInstance(entry, dict)
-            self.assertEqual(set(entry),
-                {"population_labels", "number_of_variable_sites"})
-            self.assertIsInstance(entry["number_of_variable_sites"], int)
-        self.assertEqual(self.as_json(vs), self.json_format(i1))
+        for name in ("a1", "a2"):
+            vs = sim_data[self.SIM][self.TV1]["analyses"][name][
+                "variable_sites"]
+            self.assertIsInstance(vs, list)
+            self.assertEqual(len(vs), 2)
+            for entry in vs:
+                self.assertIsInstance(entry, dict)
+                self.assertEqual(set(entry),
+                    {"population_labels", "number_of_variable_sites"})
+                self.assertIsInstance(entry["number_of_variable_sites"], int)
+            self.assertEqual(self.as_json(vs), self.json_format(a1))
 
-    def assert_mismatch_is_error(self, i1, i2, expected_in_message):
+    def assert_mismatch_is_error(self, chain1, chain2, expected_in_message):
+        # The chains of a1 differ; those of a2 agree
         self.counts = {
-            "simulation-files/r1-i1.yml": i1,
-            "simulation-files/r1-i2.yml": i2,
+            "r11": chain1,
+            "r12": chain2,
+            "simulation-files/r1-a2.yml": chain1,
         }
         sim_data = {self.SIM: {self.TV1: self.replicate("r1")}}
         with self.assertRaises(errors.EcoevolityRunError) as cm:
             self.run_analyses(sim_data)
         msg = str(cm.exception)
         self.assertIn(self.TV1, msg)
-        # The seed of one of the analyses
-        self.assertTrue(any(s in msg for s in ("r11", "r12", "r13", "r14")),
-            msg = msg)
+        # The seed of one of the chains of a1
+        self.assertTrue(any(s in msg for s in ("r11", "r12")), msg = msg)
         for s in expected_in_message:
             self.assertIn(s, msg)
         return sim_data
 
     def test_different_count_is_error(self):
-        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
-        i2 = ((("b1", "b2"), 38), (("a1", "a2"), 41))
-        self.assert_mismatch_is_error(i1, i2, ["37", "38", "b1", "b2"])
+        c1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        c2 = ((("b1", "b2"), 38), (("a1", "a2"), 41))
+        self.assert_mismatch_is_error(c1, c2, ["37", "38", "b1", "b2"])
 
     def test_different_labels_is_error(self):
-        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
-        i2 = ((("a1", "a2"), 41), (("b1", "b3"), 37))
-        self.assert_mismatch_is_error(i1, i2, ["b2", "b3"])
+        c1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        c2 = ((("a1", "a2"), 41), (("b1", "b3"), 37))
+        self.assert_mismatch_is_error(c1, c2, ["b2", "b3"])
 
     def test_different_number_of_comparisons_is_error(self):
-        i1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
-        i2 = ((("a1", "a2"), 41),)
-        self.assert_mismatch_is_error(i1, i2, ["b1", "b2", "37"])
+        c1 = ((("a1", "a2"), 41), (("b1", "b2"), 37))
+        c2 = ((("a1", "a2"), 41),)
+        self.assert_mismatch_is_error(c1, c2, ["b1", "b2", "37"])
 
     def test_counts_recorded_by_a_previous_run(self):
-        # The chains of i2 finished in a previous run, which recorded the
-        # counts in its order; the remaining chains (of i1) report them in
-        # another order
+        # Chain r11 of a1 finished in a previous run, which recorded the
+        # counts in its order; the remaining chain of a1 reports them in
+        # another order. a2 has not run, and gets other counts.
         recorded = [
             {"population_labels": ["b2", "b1"], "number_of_variable_sites": 37},
             {"population_labels": ["a1", "a2"], "number_of_variable_sites": 41},
         ]
+        a2 = ((("a1", "a2"), 7), (("b1", "b2"), 8))
         self.counts = {
-            "simulation-files/r1-i1.yml":
+            "simulation-files/r1-a1.yml":
                 ((("a1", "a2"), 41), (("b1", "b2"), 37)),
+            "simulation-files/r1-a2.yml": a2,
         }
         sim_data = {self.SIM: {self.TV1: self.replicate("r1",
-            variable_sites = self.as_json(recorded), i2_logged = True)}}
-        self.assertEqual(self.run_analyses(sim_data), 2)
-        self.assertEqual(sorted(c["seed"] for c in self.calls), ["r11", "r12"])
-        self.assertEqual(
-            self.as_json(sim_data[self.SIM][self.TV1]["variable_sites"]),
+            a1_variable_sites = self.as_json(recorded),
+            a1_logged = ("r11",))}}
+        self.assertEqual(self.run_analyses(sim_data), 3)
+        self.assertEqual(sorted(c["seed"] for c in self.calls),
+            ["r12", "r13", "r14"])
+        analyses = sim_data[self.SIM][self.TV1]["analyses"]
+        self.assertEqual(self.as_json(analyses["a1"]["variable_sites"]),
             recorded)
+        self.assertEqual(self.as_json(analyses["a2"]["variable_sites"]),
+            self.json_format(a2))
 
     def test_counts_differing_from_a_previous_run_is_error(self):
         recorded = [
@@ -1440,11 +2248,14 @@ class RunAnalysesOnSimsTestCase(unittest.TestCase):
             {"population_labels": ["a1", "a2"], "number_of_variable_sites": 41},
         ]
         self.counts = {
-            "simulation-files/r1-i1.yml":
+            "simulation-files/r1-a1.yml":
                 ((("a1", "a2"), 40), (("b1", "b2"), 37)),
         }
         sim_data = {self.SIM: {self.TV1: self.replicate("r1",
-            variable_sites = self.as_json(recorded), i2_logged = True)}}
+            a1_variable_sites = self.as_json(recorded),
+            a1_logged = ("r11",),
+            a2_variable_sites = self.as_json(recorded),
+            a2_logged = ("r13", "r14"))}}
         with self.assertRaises(errors.EcoevolityRunError) as cm:
             self.run_analyses(sim_data)
         self.assertIn(self.TV1, str(cm.exception))
@@ -1452,25 +2263,98 @@ class RunAnalysesOnSimsTestCase(unittest.TestCase):
         self.assertIn("41", str(cm.exception))
         # The recorded counts are kept
         self.assertEqual(
-            self.as_json(sim_data[self.SIM][self.TV1]["variable_sites"]),
+            self.as_json(sim_data[self.SIM][self.TV1]["analyses"]["a1"][
+                "variable_sites"]),
             recorded)
 
 
 class CheckSimulationDataFormatTestCase(unittest.TestCase):
 
-    def results(self, **rep_keys):
-        rep = {
-            "analyses": {"../configs/i1.yml": {
-                "replicate_inference_config": "simulation-files/r-i1.yml",
-                "chains": {"11": {"run_time": None, "state_log_path": None}},
-                "sumcoevolity": {"seed": 3, "nevents_summary_path": None,
-                    "model_summary_path": None},
-            }},
+    def results(self):
+        """A simulation-data file in the format of round1-spec.md."""
+        analysis = {
+            "replicate_inference_config":
+                "simulation-files/seed-1-simcoevolity-sim-1-config-i1.yml",
+            "variable_sites": None,
+            "chains": {"11": {"run_time": None, "state_log_path": None}},
+            "sumcoevolity": {"seed": 3, "nevents_summary_path": None,
+                "model_summary_path": None},
         }
-        rep.update(rep_keys)
         return {
+            "study": {
+                "simulations": [
+                    {
+                        "name": n,
+                        "label": n,
+                        "config": f"../configs/{n}.yml",
+                        "simcoevolity_options": {
+                            "singleton_sample_probability": None,
+                            "locus_size": None,
+                            "max_one_variable_site_per_locus": False,
+                            "charsets": False,
+                            "nexus": False,
+                            "relax_constant_sites": False,
+                            "relax_missing_sites": False,
+                            "relax_triallelic_sites": False,
+                        },
+                    } for n in ("s1", "s2")],
+                "analyses": [{"name": "i1", "label": "I1",
+                    "config": "../configs/i1.yml", "data": "as_simulated"}],
+                "number_of_chains": 1,
+                "burnin": 10,
+            },
             "seeds": [1],
-            "simulation_configs": ["../configs/s1.yml", "../configs/s2.yml"],
+            "simulation_files_dir": "simulation-files",
+            "simulations": {
+                "s1": {
+                    "simulation-files/seed-1-simcoevolity-sim-0-true-values.txt.gz":
+                        {"analyses": {}},
+                },
+                "s2": {
+                    "simulation-files/seed-1-simcoevolity-sim-1-true-values.txt.gz":
+                        {"analyses": {"i1": analysis}},
+                },
+            },
+        }
+
+    def test_new_format_is_accepted(self):
+        r = self.results()
+        ecoevolity.check_simulation_data_format(r)
+        ecoevolity.check_simulation_data_format(r,
+            path = "out/simulation-data.json")
+
+    def test_no_simulations_is_accepted(self):
+        r = self.results()
+        r["simulations"] = {}
+        ecoevolity.check_simulation_data_format(r)
+
+    def assert_rejected(self, r):
+        path = os.path.join("some", "dir", "simulation-data.json")
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            ecoevolity.check_simulation_data_format(r, path = path)
+        msg = str(cm.exception)
+        self.assertIn(path, msg)
+        self.assertIn("pyco-eco-prep-sims", msg)
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            ecoevolity.check_simulation_data_format(r)
+        self.assertIn("pyco-eco-prep-sims", str(cm.exception))
+
+    def test_no_study_is_error(self):
+        for simulations in (None, {}):
+            with self.subTest(simulations = simulations):
+                r = self.results()
+                del r["study"]
+                if simulations is not None:
+                    r["simulations"] = simulations
+                self.assert_rejected(r)
+
+    def test_previous_format_is_error(self):
+        # As written before the study file (configs, chains, burn-in, and
+        # simcoevolity options at the top level; variable sites per data
+        # set)
+        r = {
+            "seeds": [1],
+            "simulation_configs": ["../configs/s1.yml"],
             "inference_configs": ["../configs/i1.yml"],
             "number_of_chains": 1,
             "burnin": 10,
@@ -1481,68 +2365,15 @@ class CheckSimulationDataFormatTestCase(unittest.TestCase):
                     "simulation-files/seed-1-simcoevolity-sim-0-true-values.txt.gz":
                         {"analyses": {}, "variable_sites": None},
                 },
-                "../configs/s2.yml": {
-                    "simulation-files/seed-1-simcoevolity-sim-1-true-values.txt.gz":
-                        rep,
-                },
             },
         }
-
-    def test_new_format_is_accepted(self):
-        for vs in (None, [], [
-                {"population_labels": ["a1", "a2"],
-                 "number_of_variable_sites": 41}]):
-            with self.subTest(variable_sites = vs):
-                r = self.results(variable_sites = vs)
-                ecoevolity.check_simulation_data_format(r)
-                ecoevolity.check_simulation_data_format(r,
-                    path = "out/simulation-data.json")
-
-    def test_no_simulations_is_accepted(self):
-        r = self.results(variable_sites = None)
-        r["simulations"] = {}
-        ecoevolity.check_simulation_data_format(r)
-
-    def test_no_simcoevolity_options_is_error(self):
-        # Files written before the simcoevolity options were recorded,
-        # including ones with no simulations
-        path = os.path.join("some", "dir", "simulation-data.json")
-        for simulations in (None, {}):
-            with self.subTest(simulations = simulations):
-                r = self.results(variable_sites = None)
-                if simulations is not None:
-                    r["simulations"] = simulations
-                del r["simcoevolity_options"]
-                with self.assertRaises(errors.SimulationStudyError) as cm:
-                    ecoevolity.check_simulation_data_format(r, path = path)
-                msg = str(cm.exception)
-                self.assertIn(path, msg)
-                self.assertIn("pyco-eco-prep-sims", msg)
-
-    def test_old_format_is_error(self):
-        path = os.path.join("some", "dir", "simulation-data.json")
-        for vs in (None, [41, 37]):
-            with self.subTest(numbers_of_variable_sites = vs):
-                r = self.results(numbers_of_variable_sites = vs)
-                with self.assertRaises(errors.SimulationStudyError) as cm:
-                    ecoevolity.check_simulation_data_format(r, path = path)
-                msg = str(cm.exception)
-                self.assertIn(path, msg)
-                self.assertIn("pyco-eco-prep-sims", msg)
-                with self.assertRaises(errors.SimulationStudyError) as cm:
-                    ecoevolity.check_simulation_data_format(r)
-                self.assertIn("pyco-eco-prep-sims", str(cm.exception))
-
-    def test_both_keys_is_error(self):
-        r = self.results(numbers_of_variable_sites = None,
-            variable_sites = None)
-        with self.assertRaises(errors.SimulationStudyError):
-            ecoevolity.check_simulation_data_format(r)
-
-    def test_missing_variable_sites_is_error(self):
-        r = self.results()
-        with self.assertRaises(errors.SimulationStudyError):
-            ecoevolity.check_simulation_data_format(r, path = "x.json")
+        self.assert_rejected(r)
+        # Older still: numbers of variable sites without labels
+        r["simulations"]["../configs/s1.yml"][
+            "simulation-files/seed-1-simcoevolity-sim-0-true-values.txt.gz"] = {
+                "analyses": {}, "numbers_of_variable_sites": [41, 37]}
+        del r["simcoevolity_options"]
+        self.assert_rejected(r)
 
 
 class ParseSimIdTestCase(unittest.TestCase):
@@ -1663,8 +2494,8 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
     def parse(self, **kwargs):
         args = dict(
             sim_id = "1-0",
-            sim_config_name = "sim.yml",
-            inference_config_name = "infer.yml",
+            simulation_label = "Sim label",
+            analysis_label = "Analysis label",
             true_values = ecoevolity.parse_true_values(HAND_TRUE_VALUES),
             state_log_paths = HAND_LOGS,
             run_times = [10, 20],
@@ -1684,8 +2515,10 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
     def test_run_info(self):
         r = self.parse()
         self.assertEqual(r["simulation_id"], "1-0")
-        self.assertEqual(r["simulation_config"], "sim.yml")
-        self.assertEqual(r["inference_config"], "infer.yml")
+        self.assertEqual(r["simulation"], "Sim label")
+        self.assertEqual(r["analysis"], "Analysis label")
+        self.assertNotIn("simulation_config", r)
+        self.assertNotIn("inference_config", r)
         self.assertEqual(r["mean_run_time"], 15)
         self.assertEqual(r["median_run_time"], 15)
         self.assertEqual(r["min_run_time"], 10)
@@ -1786,8 +2619,11 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
                 self.assertIn(bad_log, msg)
                 self.assertRegex(msg, r"(?<![\d.])" + str(num_samples) + r"(?![\d.])")
                 self.assertRegex(msg, r"(?<![\d.])" + str(burnin) + r"(?![\d.])")
-                self.assertIn("--burnin", msg)
-                self.assertIn("pyco-eco-prep-sims", msg)
+                # How to fix it: the burn-in (now set in the study file, so the
+                # message may name the setting or the old option)
+                self.assertIn("burnin", msg)
+                self.assertTrue(any(s in msg for s in
+                    ("pyco-eco-prep-sims", "study file")), msg = msg)
 
     def test_burnin_leaving_samples_works(self):
         # Burn-in of 3 leaves the last 2 samples of each chain:
@@ -1806,11 +2642,35 @@ class ParseSimRepResultsTestCase(unittest.TestCase):
         self.assertEqual(r["sample_size"], 6)
         self.assertAlmostEqual(r["mean_root_height_a1"], 3.5)
 
+    def test_config_labels_keyword_is_removed(self):
+        with self.assertRaises(TypeError):
+            self.parse(config_labels = {"sim.yml": "Sim", "infer.yml": "Infer"})
 
-    def test_config_labels(self):
-        r = self.parse(config_labels = {"sim.yml": "Sim", "infer.yml": "Infer"})
-        self.assertEqual(r["simulation_config"], "Sim")
-        self.assertEqual(r["inference_config"], "Infer")
+    def test_positional_arguments(self):
+        # The order of round1-spec.md: sim_id, simulation_label,
+        # analysis_label, true_values, state_log_paths, run_times,
+        # parameter_names, variable_sites
+        r = ecoevolity.parse_sim_rep_results(
+            "1-0",
+            "S",
+            "A",
+            ecoevolity.parse_true_values(HAND_TRUE_VALUES),
+            HAND_LOGS,
+            [10, 20],
+            HAND_FREE_PARAMETERS,
+            [
+                {"population_labels": ["a1", "a2"],
+                 "number_of_variable_sites": 100},
+                {"population_labels": ["b1", "b2"],
+                 "number_of_variable_sites": 200},
+            ],
+            include_time_in_coal_units = False,
+            burnin = 1,
+        )
+        self.assertEqual(r["simulation"], "S")
+        self.assertEqual(r["analysis"], "A")
+        self.assertEqual(r["n_var_sites_b1"], 200)
+        self.assertEqual(r["sample_size"], 8)
 
     def test_model_results(self):
         r = self.parse()
@@ -1949,8 +2809,8 @@ class ParseSimRepResultsGzipTestCase(PycoevolityTestCase):
     def parse(self, logs, burnin):
         return ecoevolity.parse_sim_rep_results(
             sim_id = "1-0",
-            sim_config_name = "sim.yml",
-            inference_config_name = "infer.yml",
+            simulation_label = "sim",
+            analysis_label = "infer",
             true_values = ecoevolity.parse_true_values(HAND_TRUE_VALUES),
             state_log_paths = logs,
             run_times = [1] * len(logs),
@@ -1979,25 +2839,173 @@ class ParseSimRepResultsGzipTestCase(PycoevolityTestCase):
         self.assertAlmostEqual(r["mean_root_height_a1"], 4.5)
 
 
+class ParseSimResultsTestCase(PycoevolityTestCase):
+    """
+    parse_sim_results on a hand-made simulation-data file whose two
+    simulations (s1, labeled 'Sim B', and s2, labeled 'Sim A') each have one
+    data set (true values: hand-true-values.txt), analyzed by two analyses
+    ('first', labeled 'Zeta', and 'second', labeled 'Alpha') whose chains
+    are the hand-made logs (burn-in 1, so 8 samples; mean root_height_a1 =
+    4.5, see ParseSimRepResultsTestCase). The analyses have different
+    numbers of variable sites.
+    """
+
+    VARIABLE_SITES = {
+        "first": {"a1": 100, "b1": 200},
+        "second": {"a1": 3, "b1": 7},
+    }
+
+    def setUp(self):
+        self.set_up()
+        self.out_dir = self.get_test_subdir(prefix = "out-")
+        self.sim_files_dir = os.path.join(self.out_dir, "simulation-files")
+        os.mkdir(self.sim_files_dir)
+        logs = []
+        for i, log in enumerate(HAND_LOGS):
+            dest = os.path.join(self.sim_files_dir, f"run-{i + 1}.log")
+            shutil.copyfile(log, dest)
+            logs.append(os.path.relpath(dest, self.out_dir))
+        config = os.path.relpath(
+            os.path.join(FIXTURE_DIR, "study", "configs", "exp.yml"),
+            self.out_dir)
+        simulations = {}
+        for name, seed in (("s1", 1), ("s2", 2)):
+            tv = os.path.join(self.sim_files_dir,
+                f"seed-{seed}-simcoevolity-sim-0-true-values.txt")
+            shutil.copyfile(HAND_TRUE_VALUES, tv)
+            analyses = {}
+            for a_name, counts in self.VARIABLE_SITES.items():
+                analyses[a_name] = {
+                    "replicate_inference_config": "simulation-files/x.yml",
+                    "variable_sites": [
+                        {"population_labels": ["a2", "a1"],
+                         "number_of_variable_sites": counts["a1"]},
+                        {"population_labels": ["b1", "b2"],
+                         "number_of_variable_sites": counts["b1"]},
+                    ],
+                    "chains": {
+                        str(10 * seed + j): {
+                            "run_time": 10 * (j + 1),
+                            "state_log_path": log,
+                        } for j, log in enumerate(logs)},
+                    "sumcoevolity": {"seed": 5, "nevents_summary_path": None,
+                        "model_summary_path": None},
+                }
+            simulations[name] = {
+                os.path.relpath(tv, self.out_dir): {"analyses": analyses}}
+        default_options = {
+            "singleton_sample_probability": None,
+            "locus_size": None,
+            "max_one_variable_site_per_locus": False,
+            "charsets": False,
+            "nexus": False,
+            "relax_constant_sites": False,
+            "relax_missing_sites": False,
+            "relax_triallelic_sites": False,
+        }
+        self.sim_data = {
+            "study": {
+                "simulations": [
+                    {"name": "s1", "label": "Sim B", "config": config,
+                        "simcoevolity_options": default_options},
+                    {"name": "s2", "label": "Sim A", "config": config,
+                        "simcoevolity_options": default_options},
+                ],
+                "analyses": [
+                    {"name": "first", "label": "Zeta", "config": config,
+                        "data": "as_simulated"},
+                    {"name": "second", "label": "Alpha", "config": config,
+                        "data": "variable_sites_only"},
+                ],
+                "number_of_chains": 2,
+                "burnin": 1,
+            },
+            "seeds": [1],
+            "simulation_files_dir": "simulation-files",
+            "simulations": simulations,
+        }
+        self.json_path = os.path.join(self.out_dir, "simulation-data.json")
+        with open(self.json_path, "w") as f:
+            json.dump(self.sim_data, f)
+
+    def tearDown(self):
+        for path, dirs, files in os.walk(self.temp_fs.base_dir):
+            for f in files:
+                self.register_file(os.path.join(path, f))
+            for d in dirs:
+                self.register_dir(os.path.join(path, d))
+        self.tear_down()
+
+    def parse(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return ecoevolity.parse_sim_results(self.json_path,
+                include_time_in_coal_units = False)
+
+    def test_rows(self):
+        df = self.parse()
+        # Sorted by simulation label, simulation ID, and analysis label
+        self.assertEqual(list(df["simulation"]),
+            ["Sim A", "Sim A", "Sim B", "Sim B"])
+        self.assertEqual(list(df["simulation_id"]),
+            ["2-0", "2-0", "1-0", "1-0"])
+        self.assertEqual(list(df["analysis"]),
+            ["Alpha", "Zeta", "Alpha", "Zeta"])
+        self.assertNotIn("simulation_config", df.columns)
+        self.assertNotIn("inference_config", df.columns)
+        # The numbers of variable sites of each analysis
+        self.assertEqual(list(df["n_var_sites_a1"]), [3, 100, 3, 100])
+        self.assertEqual(list(df["n_var_sites_b1"]), [7, 200, 7, 200])
+        for _, row in df.iterrows():
+            self.assertEqual(row["sample_size"], 8)
+            self.assertAlmostEqual(row["mean_root_height_a1"], 4.5)
+            self.assertAlmostEqual(row["mean_run_time"], 15)
+
+    def test_unrun_chain_is_error(self):
+        chain = self.sim_data["simulations"]["s2"][
+            "simulation-files/seed-2-simcoevolity-sim-0-true-values.txt"][
+            "analyses"]["second"]["chains"]["21"]
+        chain["state_log_path"] = None
+        chain["run_time"] = None
+        with open(self.json_path, "w") as f:
+            json.dump(self.sim_data, f)
+        with self.assertRaises(errors.SimulationStudyError) as cm:
+            self.parse()
+        self.assertIn("21", str(cm.exception))
+
+    def test_config_labels_keyword_is_removed(self):
+        with self.assertRaises(TypeError):
+            ecoevolity.parse_sim_results(self.json_path,
+                config_labels = {"exp.yml": "Exp"})
+
+
 class AppendResultsTestCase(unittest.TestCase):
 
-    def test_append_to_existing_config(self):
-        prev = {"simulations": {"sim.yml": {"a.txt.gz": {"x": 1}}}}
-        ecoevolity.append_results(prev, {"sim.yml": {"b.txt.gz": {"x": 2}}})
-        self.assertEqual(prev, {"simulations": {"sim.yml": {
+    def test_append_to_existing_simulation(self):
+        prev = {"simulations": {"sim": {"a.txt.gz": {"x": 1}}}}
+        ecoevolity.append_results(prev, {"sim": {"b.txt.gz": {"x": 2}}})
+        self.assertEqual(prev, {"simulations": {"sim": {
             "a.txt.gz": {"x": 1}, "b.txt.gz": {"x": 2}}}})
 
-    def test_append_new_config(self):
-        prev = {"simulations": {"sim.yml": {"a.txt.gz": {"x": 1}}}}
-        ecoevolity.append_results(prev, {"sim2.yml": {"b.txt.gz": {"x": 2}}})
+    def test_append_new_simulation(self):
+        prev = {"simulations": {"sim": {"a.txt.gz": {"x": 1}}}}
+        ecoevolity.append_results(prev, {"sim2": {"b.txt.gz": {"x": 2}}})
         self.assertEqual(prev, {"simulations": {
-            "sim.yml": {"a.txt.gz": {"x": 1}},
-            "sim2.yml": {"b.txt.gz": {"x": 2}}}})
+            "sim": {"a.txt.gz": {"x": 1}},
+            "sim2": {"b.txt.gz": {"x": 2}}}})
+
+    def test_one_snp_per_locus_seeds_are_kept(self):
+        prev = {"simulations": {"sim": {"a.txt.gz": {
+            "one_snp_per_locus_seed": 5, "analyses": {}}}}}
+        ecoevolity.append_results(prev, {"sim": {"b.txt.gz": {
+            "one_snp_per_locus_seed": 6, "analyses": {}}}})
+        self.assertEqual(prev, {"simulations": {"sim": {
+            "a.txt.gz": {"one_snp_per_locus_seed": 5, "analyses": {}},
+            "b.txt.gz": {"one_snp_per_locus_seed": 6, "analyses": {}}}}})
 
     def test_duplicate_simulation_is_error(self):
-        prev = {"simulations": {"sim.yml": {"a.txt.gz": {"x": 1}}}}
+        prev = {"simulations": {"sim": {"a.txt.gz": {"x": 1}}}}
         with self.assertRaises(errors.PycoevolityError):
-            ecoevolity.append_results(prev, {"sim.yml": {"a.txt.gz": {"x": 2}}})
+            ecoevolity.append_results(prev, {"sim": {"a.txt.gz": {"x": 2}}})
 
 
 if __name__ == '__main__':

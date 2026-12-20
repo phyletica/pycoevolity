@@ -1,0 +1,278 @@
+---
+title: "The study file"
+description: "The YAML file that defines a simulation study for pyco-eco-prep-sims."
+---
+
+A simulation study is defined by a *study file*, a YAML file that you give
+to [`pyco-eco-prep-sims`](reference/pyco-eco-prep-sims.qmd). It lists:
+
+- the **simulations**: each simulates data sets with simcoevolity under an
+  ecoevolity config (with its own simcoevolity options);
+- the **analyses**: each analyzes the simulated data sets with ecoevolity
+  under an ecoevolity config, either as they were simulated or after
+  removing some of their sites (see [The data of an
+  analysis](#the-data-of-an-analysis));
+- the number of MCMC chains per analysis and the burn-in used when the
+  results are summarized.
+
+Every analysis is run on every data set of every simulation. The
+summary table written by
+[`pyco-eco-sum-sims`](reference/pyco-eco-sum-sims.qmd) has one row per
+analysis of each simulated data set, and its `simulation` and `analysis`
+columns hold the labels of the simulations and analyses. In the plots of
+[`pyco-eco-viz-sims`](reference/pyco-eco-viz-sims.qmd), the rows of each
+grid are the simulations and the columns are the analyses.
+
+## Example
+
+```yaml
+simulations:
+  - name: linked
+    label: Linked loci
+    config: configs/exp-nexus.yml
+    simcoevolity_options:
+      charsets: true
+      nexus: true
+  - name: unlinked
+    label: Unlinked sites
+    config: configs/exp.yml
+analyses:
+  - name: exp
+    label: Exponential prior
+    config: configs/exp.yml
+  - name: hyper-exp
+    label: Hyperprior
+    config: configs/hyper-exp.yml
+number_of_chains: 2
+burnin: 101
+```
+
+This study simulates data sets in two ways: loci that match the loci
+(charsets) of the NEXUS alignments of `configs/exp-nexus.yml`, and unlinked
+sites under `configs/exp.yml`. It analyzes each simulated data set under two
+models, with two chains each.
+
+The next study asks whether, with linked sites, it is better to analyze all
+the sites (violating ecoevolity's assumption that sites are unlinked), only
+one SNP per locus (discarding data), or only the variable sites:
+
+```yaml
+simulations:
+  - name: loci
+    label: Empirical loci
+    config: configs/exp-nexus.yml
+    simcoevolity_options:
+      charsets: true
+      nexus: true
+  - name: short-loci
+    label: 20-site loci
+    config: configs/exp-nexus.yml
+    simcoevolity_options:
+      locus_size: 20
+      nexus: true
+analyses:
+  - name: as-simulated
+    label: All sites
+    config: configs/exp.yml
+  - name: one-snp
+    label: One SNP per locus
+    config: configs/exp.yml
+    data: one_snp_per_locus
+  - name: variable-sites
+    label: Variable sites
+    config: configs/exp.yml
+    data: variable_sites_only
+```
+
+Every simulation simulates loci in NEXUS files, as the
+`one_snp_per_locus` analysis requires (see [Rules](#rules)). The three
+analyses use the same model, and differ only in their data.
+
+The files are found relative to the study file's directory, so with the
+study file `study.yml` the layout could be:
+
+```
+study.yml
+configs/
+    exp.yml
+    exp-nexus.yml
+    hyper-exp.yml
+data/
+    ...
+```
+
+To prepare 100 simulated data sets per simulation, writing the
+simulation-data file to `my-study/`:
+
+```bash
+pyco-eco-prep-sims study.yml -o my-study -s 100 --seed 1234
+```
+
+## Keys
+
+Keys not listed here are errors (to catch typos).
+
+### Top level
+
+| Key | Required | Default | Description |
+|-----|----------|---------|-------------|
+| `simulations` | yes | | A list of simulations (at least one). |
+| `analyses` | yes | | A list of analyses (at least one). |
+| `number_of_chains` | no | `2` | The number of independent ecoevolity MCMC chains run for each analysis of each simulated data set (a positive integer). |
+| `burnin` | no | `101` | The number of samples removed from the beginning of each chain's state log when the results are summarized by `pyco-eco-sum-sims` (a non-negative integer). |
+
+### Simulations
+
+Each entry of `simulations` has these keys:
+
+| Key | Required | Default | Description |
+|-----|----------|---------|-------------|
+| `name` | yes | | The name of the simulation. Names must be unique among the simulations, must start with a letter or digit, and can contain only letters, digits, `.`, `_`, and `-`. |
+| `label` | no | the name | The label used for the simulation in the summary table and plots. Labels must be unique among the simulations. |
+| `config` | yes | | The path of the ecoevolity config to simulate data sets under (relative to the study file's directory, or absolute). |
+| `simcoevolity_options` | no | | The simcoevolity options used for this simulation (see below). |
+
+The keys of `simcoevolity_options` (each optional) are passed to
+simcoevolity:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `singleton_sample_probability` | simcoevolity's (1.0) | The probability of sampling singleton site patterns (a number from 0 to 1). This is used to simulate data acquisition biases against character patterns where only one gene copy has an allele that is different from all the others. |
+| `locus_size` | simcoevolity's (1) | The number of sites simulated on each gene tree (a positive integer). When the locus size is greater than 1, "complete" data sets are simulated (i.e., no missing data). When the locus size is 1, the pattern of missing data in every simulated alignment matches the corresponding empirical alignment. |
+| `max_one_variable_site_per_locus` | `false` | Retain only one variable site per simulated locus (e.g., to mimic keeping only one SNP per RADseq locus). Requires `charsets: true` or a `locus_size` greater than 1. |
+| `charsets` | `false` | Use the charsets defined in the NEXUS alignments of the config. When every comparison's NEXUS alignment has a `sets` block with charsets that delineate all the locus boundaries, multi-locus data sets are simulated that match the empirical data (the same number and length of loci, and the same patterns of missing data for each locus). Overrides `locus_size`. |
+| `nexus` | `false` | Write the simulated data sets in NEXUS format, rather than the YAML (allele-count) format. |
+| `relax_constant_sites` | `false` | Ignore constant sites in comparisons with `constant_sites_removed: true` (with a warning) rather than stopping with an error. |
+| `relax_missing_sites` | `false` | Ignore sites with no data for any population (with a warning) rather than stopping with an error. |
+| `relax_triallelic_sites` | `false` | Allow DNA sites with more than two states (with a warning); all simulated sites have at most two states. |
+
+The `relax_*` options are also used when `pyco-eco-prep-sims` checks the
+simulation's config and data with `ecoevolity --dry-run` before simulating.
+
+### Analyses
+
+Each entry of `analyses` has these keys:
+
+| Key | Required | Default | Description |
+|-----|----------|---------|-------------|
+| `name` | yes | | The name of the analysis. Names must be unique among the analyses (an analysis and a simulation can have the same name), must start with a letter or digit, and can contain only letters, digits, `.`, `_`, and `-`. The name is used in the file names of the analysis's configs for the simulated data sets. |
+| `label` | no | the name | The label used for the analysis in the summary table and plots. Labels must be unique among the analyses. |
+| `config` | yes | | The path of the ecoevolity config to analyze each simulated data set with (relative to the study file's directory, or absolute). |
+| `data` | no | `as_simulated` | The data analyzed: `as_simulated`, `one_snp_per_locus`, or `variable_sites_only` (see [The data of an analysis](#the-data-of-an-analysis)). |
+
+The same config can be used by several simulations or analyses (e.g., two
+analyses that differ only in their data).
+
+## The data of an analysis
+
+Every analysis is run on the data sets of every simulation, and its `data`
+is a transformation applied to whatever each simulation produced:
+
+| `data` | What is analyzed | Does nothing for a simulation when | Not possible when |
+|--------|------------------|------------------------------------|-------------------|
+| `as_simulated` (default) | the simulated data as they are | always | never |
+| `variable_sites_only` | the variable sites of the simulated data (ecoevolity removes the constant sites and corrects for doing so) | the simulation's config has `constant_sites_removed: true` for every comparison (the simulated data have only variable sites) | never |
+| `one_snp_per_locus` | one randomly chosen variable site (SNP) from each simulated locus | never | the simulation does not simulate loci in NEXUS files (see [Rules](#rules)) |
+
+`as_simulated`
+: The analysis's config for each simulated data set uses the simulated
+  data files, with the data settings (`constant_sites_removed` and the
+  others) of the simulation's config.
+
+`variable_sites_only`
+: The analysis's config for each simulated data set uses the simulated
+  data files, with `constant_sites_removed: true` for every comparison, and
+  [`pyco-eco-analyze-sims`](reference/pyco-eco-analyze-sims.qmd) runs its
+  chains with `--relax-constant-sites`, so ecoevolity ignores the constant
+  sites and corrects the likelihood for their removal.
+
+`one_snp_per_locus`
+: For each simulated data set, `pyco-eco-prep-sims` writes a copy of each
+  comparison's simulated NEXUS file with one variable site chosen at random
+  (uniformly) from each locus (charset); loci without a variable site are
+  dropped. (A site is variable if its sequences have more than one state
+  among their non-missing characters; `?` and `-` are missing.) The copy
+  is written next to the simulated file, with `-one-snp-per-locus` added to
+  its name (e.g., `seed-1234-simcoevolity-sim-0-comp1.nex` gets the copy
+  `seed-1234-simcoevolity-sim-0-comp1-one-snp-per-locus.nex`); it has the
+  chosen sites in the order of the loci and no sets block. The analysis's
+  config for the data set uses the copies, with `constant_sites_removed:
+  true` for every comparison. A data set gets one copy of each file, which
+  every `one_snp_per_locus` analysis of the data set uses, so those
+  analyses are compared on the same sites. The sites are chosen with a seed
+  drawn for each data set, recorded in the simulation-data file (see
+  below), so the same `--seed` gives the same copies.
+
+## Rules
+
+`pyco-eco-prep-sims` checks the study file before it simulates anything, and
+stops with an error that names the study file and the offending entry if:
+
+- a required key is missing, a list is empty, or a key is unknown;
+- a value has the wrong type: booleans must be `true` or `false`, integers
+  must be integers (e.g., `2`, not `2.0`);
+- a name is not valid, or two simulations (or two analyses) have the same
+  name or the same label;
+- a config file does not exist;
+- `singleton_sample_probability` is not between 0 and 1, `locus_size` or
+  `number_of_chains` is less than 1, or `burnin` is negative;
+- `max_one_variable_site_per_locus` is true without `charsets: true` or a
+  `locus_size` greater than 1;
+- a simulation simulates linked sites (`charsets: true`, a `locus_size`
+  greater than 1, or `max_one_variable_site_per_locus: true`) but its config
+  has `constant_sites_removed: true` for any comparison. simcoevolity cannot
+  simulate loci when constant sites were removed from the data. (A
+  comparison's own `constant_sites_removed` setting overrides the one in
+  `global_comparison_settings`; the default is `false`.)
+- an analysis has `data: one_snp_per_locus`, but a simulation does not
+  have `nexus: true`, does not simulate loci (`charsets: true` or a
+  `locus_size` greater than 1), or has `max_one_variable_site_per_locus:
+  true` (its data already have at most one variable site per locus).
+  Because every analysis is run on the data of every simulation, every
+  simulation must meet these conditions;
+- two analyses are identical for every simulation, so one of them is
+  redundant. Two analyses are identical for a simulation if they have the
+  same model and analyze the same data of the simulation. They have the
+  same model if they use the same config file, or configs that differ only
+  in the settings that the analyses' configs for the simulated data sets
+  take from the simulations' configs (the data `path`,
+  `genotypes_are_diploid`, `markers_are_dominant`,
+  `population_name_delimiter`, `population_name_is_prefix`, and
+  `constant_sites_removed`). They analyze the same data if their `data` is
+  the same, or if one is `as_simulated` and the other is
+  `variable_sites_only` and the simulation's data have only variable sites
+  (see the table above). For example, two analyses with the same config
+  and the same `data` are always an error, and an `as_simulated` and a
+  `variable_sites_only` analysis with the same config are an error if
+  every simulation's config has `constant_sites_removed: true` for every
+  comparison. (Configs whose comparisons have different settings and are
+  listed in a different order are not detected as the same model.)
+
+When a `variable_sites_only` analysis does nothing for some simulations
+(their configs have `constant_sites_removed: true` for every comparison)
+but not for others, it is not redundant, so `pyco-eco-prep-sims` prints a
+warning for each such simulation and analysis rather than stopping: for
+those simulations, the analysis is the same as an `as_simulated` analysis
+(and the warning names any analysis it is identical to for that
+simulation).
+
+`pyco-eco-prep-sims` then checks the configs and their data with
+`ecoevolity --dry-run`, and matches the comparisons of each analysis's
+config to those of each simulation's config by their population labels, so
+all the configs must have comparisons with the same sets of population
+labels (in any order). The configs' data files can be in any format
+ecoevolity reads (YAML allele counts or NEXUS alignments).
+
+## The simulation-data file
+
+`pyco-eco-prep-sims` records the study's settings (under `"study"`) in the
+JSON simulation-data file it writes, with the config paths relative to the
+file's directory. `pyco-eco-prep-sims --append-to` reads the settings from
+there, so you can add simulations to a study without the study file (and
+changing the study file does not change the study). For each simulated data
+set, the config of each analysis is written next to the data set's files,
+named after the data set and the analysis (e.g.,
+`seed-1234-simcoevolity-sim-0-config-exp.yml` for analysis `exp`). Each
+data set's entry records the seed used to choose its one-SNP-per-locus
+sites under `"one_snp_per_locus_seed"` (`null` when no analysis is
+`one_snp_per_locus`).

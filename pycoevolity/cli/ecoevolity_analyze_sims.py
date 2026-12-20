@@ -99,6 +99,14 @@ def main(argv = None):
     abs_sim_files_dir = os.path.abspath(
         os.path.join(json_dir, rel_sim_files_dir))
 
+    # The chains of variable_sites_only analyses are run with
+    # --relax-constant-sites
+    data_treatments = {
+        analysis["name"] : analysis.get("data",
+            pycoevolity.sim_study.DEFAULT_DATA_TREATMENT)
+        for analysis in results["study"]["analyses"]
+    }
+
     sys.stdout.write(
         f"Starting ecoevolity analyses of simulated datasets...\n"
     )
@@ -119,6 +127,7 @@ def main(argv = None):
             timeout = args.chain_timeout if args.chain_timeout > 0 else None,
             max_num_attempts = args.chain_attempts,
             output_dir = rel_sim_files_dir,
+            data_treatments = data_treatments,
         )
     except BaseException as e:
         # Write results so any completed analyses won't need to be re-run

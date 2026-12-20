@@ -1,0 +1,17 @@
+#NEXUS
+Begin data;
+    Dimensions ntax=4 nchar=14;
+    Format datatype=standard symbols="01" missing=? gap=-;
+    Matrix
+'pop1 0000'  0101001?011010
+'pop1 0001'  0011001?101100
+'pop2 0000'  11000-1?110001
+'pop2 0001'  0101101-0110?1
+    ;
+End;
+
+Begin sets;
+    Charset locus1=1-5;
+    Charset locus2=6-8;
+    Charset locus3=9-14;
+End;

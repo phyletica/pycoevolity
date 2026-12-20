@@ -1739,17 +1739,3 @@ class MsbayesAlignment(object):
         assert len(self.sequences) == 2
         assert len(self.sequences[0]) == self.number_of_gene_copies[0]
         assert len(self.sequences[1]) == self.number_of_gene_copies[1]
-
-def parse_config_label_yaml(path):
-    d = pycoevolity.fileio.load_yaml(path)
-    is_valid = all(isinstance(k, str) and isinstance(v, str) for k, v in d.items())
-    if not is_valid:
-        raise Exception(
-            f"Yaml file '{path}' is not a simple map of file names to labels"
-        )
-    for k in d.keys():
-        if k != os.path.basename(k):
-            raise Exception(
-                f"Keys in config label yaml file should be file names (not paths): {k}"
-            )
-    return d
