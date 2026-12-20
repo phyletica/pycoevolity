@@ -3,6 +3,9 @@ title: "fastas2nex"
 description: "Convert FASTA files (one per locus) to a NEXUS alignment."
 ---
 
+To convert the NEXUS output to ecoevolity's YAML data format, see
+[Converting data to YAML](../yaml-data.qmd).
+
 ## Usage
 
 {{< cli-help fastas2nex >}}

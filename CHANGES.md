@@ -6,6 +6,9 @@ Changes
 
 -   Adding a documentation website (source in `docs/`, built with Quarto),
     with a command reference for every tool.
+-   Adding a documentation page on converting the NEXUS alignments written
+    by `loci2nex`, `fastas2nex`, and `msb2nex` to ecoevolity's YAML data
+    format with ecoevolity's `nex2yml`.
 -   Adding a description of each command-line tool to its `--help` output,
     and fixing typos in the help text.
 -   Adding pyco-compare-partitions command-line tool to compare set

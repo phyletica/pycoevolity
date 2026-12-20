@@ -3,6 +3,9 @@ title: "loci2nex"
 description: "Convert an ipyrad loci file to a NEXUS alignment."
 ---
 
+To convert the NEXUS output to ecoevolity's YAML data format, see
+[Converting data to YAML](../yaml-data.qmd).
+
 ## Usage
 
 {{< cli-help loci2nex >}}

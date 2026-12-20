@@ -52,6 +52,7 @@ website:
             - reference/pyco-multi-sumevents.qmd
         - section: "Preparing data"
           contents:
+            - yaml-data.qmd
             - reference/loci2nex.qmd
             - reference/loci2phy.qmd
             - reference/fastas2nex.qmd
