@@ -237,13 +237,15 @@ print(d[cols].head(6).to_string(index = False))
 `pyco-eco-viz-sims` plots the table. Its grids of plots have a row for each
 simulation and a column for each analysis, titled with their labels; here
 there is one row and three columns. We write the plots to `study/plots`
-(note that `pyco-eco-viz-sims` has no short form of `--output-dir`; its `-o`
-sets the order of the rows and columns). We also ask for statistical
-comparisons of all sites with each of the other analyses (`-c`), and make
-the violin plots a little taller (`-v`) so that their labels fit:
+(`-o`), and ask for three extras: the number of data sets in each cell of
+the number-of-events heat maps (`--heatmap-counts`; with only three pairs,
+the cells have room for them), statistical comparisons of all sites with
+each of the other analyses (`-c`), and violin plots a little taller than
+the default (`--violin-plot-height`), so that their labels fit:
 
 ```{bash}
-pyco-eco-viz-sims --output-dir study/plots --ess-min 100 -v 6 \
+pyco-eco-viz-sims -o study/plots --ess-min 100 --heatmap-counts \
+    --violin-plot-height 6 \
     -c "All sites" "One SNP per locus" \
     -c "All sites" "Variable sites only" \
     study/results-summary.tsv.gz
@@ -319,9 +321,9 @@ divergence times do not show.
 
 ![The true number of divergence events versus the number with the highest posterior probability.](figures/simulation-study/nevents-heatmap-grid.svg)
 
-Each cell counts the data sets with a true number of events (x-axis) whose
-most probable number of events (y-axis) was that number; the outlined cells
-on the diagonal are correct. The annotations give the proportion of data sets
+Each cell gives the number of data sets with a true number of events
+(x-axis) whose most probable number of events (y-axis) was that number; the
+outlined cells on the diagonal are correct. The annotations give the proportion of data sets
 whose most probable number is below the truth, the proportion whose 95%
 credible set contains the truth, and the median posterior probability of the
 true number of events. (With only three pairs, the 95% credible set of the
@@ -339,8 +341,7 @@ true number was lower in most data sets (most gray lines slope down from all
 sites). Above the violins are the p-values of the comparisons we asked for
 with `-c`: Wilcoxon signed-rank tests of the differences between two
 analyses of the same data sets, with `>` marking that the analysis on the
-left tends to be higher. (The violins are smoothed, so they extend a little
-beyond the possible probabilities of 0 and 1.)
+left tends to be higher.
 
 ### Other plots
 
@@ -369,7 +370,8 @@ the new chains, `pyco-eco-sum-sims` summarizes all 20 data sets, and
 ```{bash}
 pyco-eco-analyze-sims -p 4 study/simulation-data.json | tail -n 3
 pyco-eco-sum-sims study/simulation-data.json | tail -n 1
-pyco-eco-viz-sims --output-dir study/plots --ess-min 100 -v 6 --force \
+pyco-eco-viz-sims -o study/plots --ess-min 100 --heatmap-counts \
+    --violin-plot-height 6 --force \
     -c "All sites" "One SNP per locus" \
     -c "All sites" "Variable sites only" \
     study/results-summary.tsv.gz
