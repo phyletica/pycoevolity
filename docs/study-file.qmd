@@ -91,8 +91,11 @@ analyses:
     data: variable_sites_only
 ```
 
-Every simulation simulates loci in NEXUS files, as the
-`one_snp_per_locus` analysis requires (see [Rules](#rules)).
+Every simulation simulates loci (sites that share a gene tree) and writes
+them to NEXUS files with a charset for each locus. The `one_snp_per_locus`
+analysis needs those charsets: `pyco-eco-prep-sims` uses them to pick one SNP
+from each locus (see [Rules](#rules)). ecoevolity itself ignores the charsets
+and treats every site as unlinked.
 The three analyses use the same model, and differ only in the data they use
 (all sites, only variable sites, or a maximum of one SNP per locus).
 
