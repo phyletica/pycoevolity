@@ -35,8 +35,9 @@ pyco-sumtimes --help
 The `pyco-eco-*` tools run ecoevolity's programs (`ecoevolity` and
 `simcoevolity`), so you need ecoevolity installed to use them; see the
 [ecoevolity documentation](https://phyletica.org/ecoevolity/) for how to
-install it. By default, the tools expect ecoevolity's programs to be on your
-`PATH`; if they are not, tell the tools where they are with the
+install it.
+By default, the tools expect ecoevolity's programs to be on your `PATH`.
+If they are not, you can tell the tools where they are with the
 `-e`/`--ecoevolity-dir` option.
 
 ## Optional: R for some plots
@@ -47,8 +48,9 @@ option (`--use-r`) of writing an [R](https://www.r-project.org/) script that
 makes the plot with the R packages
 [ggplot2](https://ggplot2.tidyverse.org/) and
 [ggridges](https://github.com/clauswilke/ggridges).
-Pycoevolity does not run these scripts; to run them, you will need R and
-these packages, which you can install from the R prompt with:
+Pycoevolity does not run these scripts.
+To run them, you will need R and these packages, which you can install from the
+R prompt with:
 
 ```r
 install.packages(c("ggplot2", "ggridges"))

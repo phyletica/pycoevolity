@@ -20,13 +20,14 @@ inference of shared evolutionary events. It provides tools to:
 
 ## Getting started
 
-- [Installation](installation.qmd): install pycoevolity and ecoevolity.
-- [Vetting the prior](tutorials/vetting-the-prior.qmd): see what an
+- [Installation](installation.qmd): Install pycoevolity and ecoevolity.
+- [Inspecting the prior](tutorials/vetting-the-prior.qmd): See what an
   ecoevolity configuration's prior implies before analyzing or simulating
   data with it.
-- [Running a simulation study](tutorials/simulation-study.qmd): run a small
+- [Running a simulation study](tutorials/simulation-study.qmd): Run a small
   simulation study from start to finish.
-- [Command reference](reference/index.qmd): every tool and its options.
+- [Command reference](reference/index.qmd): Every command-line tool and its
+  options.
 
 ## Acknowledgments
 

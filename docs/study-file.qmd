@@ -4,26 +4,27 @@ description: "The YAML file that defines a simulation study for pyco-eco-prep-si
 ---
 
 A simulation study is defined by a *study file*, a YAML file that you give
-to [`pyco-eco-prep-sims`](reference/pyco-eco-prep-sims.qmd). It lists:
+to [`pyco-eco-prep-sims`](reference/pyco-eco-prep-sims.qmd).
+It lists:
 
-- the **simulations**: each simulates data sets with simcoevolity under an
-  ecoevolity config (with its own simcoevolity options);
-- the **analyses**: each analyzes the simulated data sets with ecoevolity
-  under an ecoevolity config, either as they were simulated or after
-  removing some of their sites (see [The data of an
-  analysis](#the-data-of-an-analysis));
-- the number of MCMC chains per analysis and the burn-in used when the
-  results are summarized.
+-   The **simulations**: Each simulates data sets with simcoevolity under an
+    ecoevolity config (with its own simcoevolity options).
+-   The **analyses**: Each analyzes the simulated data sets with ecoevolity
+    under an ecoevolity config, either as they were simulated or after removing
+    some of their sites
+    (see [The data of an analysis](#the-data-of-an-analysis)).
+-   The number of MCMC chains per analysis and the burn-in used when the
+    results are summarized.
 
-Every analysis is run on every data set of every simulation. The
-summary table written by
+Every analysis is run on every data set of every simulation.
+The summary table written by
 [`pyco-eco-sum-sims`](reference/pyco-eco-sum-sims.qmd) has one row per
 analysis of each simulated data set, and its `simulation` and `analysis`
-columns hold the labels of the simulations and analyses. In the plots of
-[`pyco-eco-viz-sims`](reference/pyco-eco-viz-sims.qmd), the rows of each
-grid are the simulations and the columns are the analyses.
+columns hold the labels of the simulations and analyses.
+In the plots of [`pyco-eco-viz-sims`](reference/pyco-eco-viz-sims.qmd), the
+rows of each grid are the simulations and the columns are the analyses.
 
-## Example
+## Example study file
 
 ```yaml
 simulations:
@@ -32,10 +33,11 @@ simulations:
     config: configs/exp-nexus.yml
     simcoevolity_options:
       charsets: true
-      nexus: true
   - name: unlinked
     label: Unlinked sites
-    config: configs/exp.yml
+    config: configs/exp-nexus.yml
+    simcoevolity_options:
+      charsets: false
 analyses:
   - name: exp
     label: Exponential prior
@@ -47,13 +49,18 @@ number_of_chains: 2
 burnin: 101
 ```
 
-This study simulates data sets in two ways: loci that match the loci
-(charsets) of the NEXUS alignments of `configs/exp-nexus.yml`, and unlinked
-sites under `configs/exp.yml`. It analyzes each simulated data set under two
-models, with two chains each.
+This example study simulates data sets under the same model (specified in
+`configs/exp-nexus.yml`) in two ways:
 
-The next study asks whether, with linked sites, it is better to analyze all
-the sites (violating ecoevolity's assumption that sites are unlinked), only
+1.  Loci of linked sites that match the loci (charsets) of the NEXUS alignments
+    of `configs/exp-nexus.yml`.
+2.  All unlinked sites. The sites still match the patterns of missing data in
+    the NEXUS alignments of `configs/exp-nexus.yml`.
+
+It analyzes each simulated data set under two models, with two chains each.
+
+The next example study asks whether, with linked sites, it is better to analyze
+all the sites (violating ecoevolity's assumption that sites are unlinked), only
 one SNP per locus (discarding data), or only the variable sites:
 
 ```yaml
@@ -85,11 +92,12 @@ analyses:
 ```
 
 Every simulation simulates loci in NEXUS files, as the
-`one_snp_per_locus` analysis requires (see [Rules](#rules)). The three
-analyses use the same model, and differ only in their data.
+`one_snp_per_locus` analysis requires (see [Rules](#rules)).
+The three analyses use the same model, and differ only in the data they use
+(all sites, only variable sites, or a maximum of one SNP per locus).
 
-The files are found relative to the study file's directory, so with the
-study file `study.yml` the layout could be:
+The config files are found relative to the study file's directory, so if the
+examples above were saved in the study file `study.yml` the layout could be:
 
 ```
 study.yml
@@ -97,22 +105,20 @@ configs/
     exp.yml
     exp-nexus.yml
     hyper-exp.yml
-data/
-    ...
 ```
 
-To prepare 100 simulated data sets per simulation, writing the
+To prepare 100 simulated data sets per simulation, and write the
 simulation-data file to `my-study/`:
 
 ```bash
 pyco-eco-prep-sims study.yml -o my-study -s 100 --seed 1234
 ```
 
-## Keys
+## Study file keys
 
-Keys not listed here are errors (to catch typos).
+Keys not listed here will result in errors (to catch typos).
 
-### Top level
+### Top-level keys
 
 | Key | Required | Default | Description |
 |-----|----------|---------|-------------|
@@ -121,7 +127,7 @@ Keys not listed here are errors (to catch typos).
 | `number_of_chains` | no | `2` | The number of independent ecoevolity MCMC chains run for each analysis of each simulated data set (a positive integer). |
 | `burnin` | no | `101` | The number of samples removed from the beginning of each chain's state log when the results are summarized by `pyco-eco-sum-sims` (a non-negative integer). |
 
-### Simulations
+### Simulations keys
 
 Each entry of `simulations` has these keys:
 
